@@ -511,3 +511,72 @@ async fn a_rejected_incoming_request_fails_the_initiator() {
         "B's devices list must not gain the rejected initiator: {b_devices:?}"
     );
 }
+
+/// The first-time failure seen on a macOS controller: the first connect
+/// attempts fail (there, Local Network privacy rejects them until the
+/// person answers the prompt the first one raised) and the other computer
+/// becomes reachable a moment later. Pairing keeps trying within its
+/// window and reaches the other computer, instead of failing on the first
+/// attempt with "Couldn't connect".
+#[tokio::test]
+async fn pairing_reaches_a_computer_that_only_becomes_reachable_after_the_first_attempt() {
+    let TestDaemon {
+        service: service_a, ..
+    } = service().await;
+
+    // Reserve a port, then leave nothing listening on it for now.
+    let reserved = TcpListener::bind("127.0.0.1:0").await.expect("reserve");
+    let b_addr = reserved.local_addr().expect("local addr");
+    drop(reserved);
+
+    let reached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let responder = {
+        let reached = reached.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            let listener = TcpListener::bind(b_addr).await.expect("listen late");
+            let (stream, _peer) = listener.accept().await.expect("accept");
+            reached.store(true, std::sync::atomic::Ordering::SeqCst);
+            let channel = TcpChannel::accept(stream).await.expect("accept ws");
+            let identity = a_standalone_identity().await;
+            let mut noise_channel = NoiseChannel::accept(channel, &identity)
+                .await
+                .expect("responder side of the Noise handshake");
+            let _ =
+                flow_daemon::channel::handshake::respond_to_pairing(&mut noise_channel, |_req| {
+                    PairingDecision::Reject
+                })
+                .await;
+        })
+    };
+
+    let mut sessions = service_a.watch_pairing_session();
+    let _ = sessions.borrow_and_update();
+    service_a
+        .pair_with_address(&b_addr.to_string())
+        .await
+        .expect("pair by address");
+
+    let finished = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            sessions.changed().await.expect("session updates");
+            let session = sessions.borrow_and_update().clone();
+            if session.stage == PairingStage::Failed || session.stage == PairingStage::Paired {
+                return session;
+            }
+        }
+    })
+    .await
+    .expect("pairing finishes");
+
+    let error = finished.error.unwrap_or_default();
+    assert!(
+        reached.load(std::sync::atomic::Ordering::SeqCst),
+        "the initiator retried and reached the late listener; it failed with: {error}"
+    );
+    responder.await.expect("responder task");
+    assert!(
+        !error.contains("Couldn’t connect"),
+        "it got past connecting (the other side declined): {error}"
+    );
+}

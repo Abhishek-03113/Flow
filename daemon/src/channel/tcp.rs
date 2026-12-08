@@ -31,6 +31,24 @@ fn channel_websocket_config() -> WebSocketConfig {
         .max_frame_size(Some(MAX_MESSAGE_BYTES))
 }
 
+/// Keeps "no route to host" apart from every other connect failure: it is
+/// the one that has a fix on this computer (macOS Local Network privacy).
+fn connect_error(err: &tokio_tungstenite::tungstenite::Error) -> ChannelError {
+    match err {
+        tokio_tungstenite::tungstenite::Error::Io(io) => io_connect_error(io),
+        _ => ChannelError::Unreachable,
+    }
+}
+
+fn io_connect_error(err: &std::io::Error) -> ChannelError {
+    match err.kind() {
+        std::io::ErrorKind::HostUnreachable | std::io::ErrorKind::NetworkUnreachable => {
+            ChannelError::NoRoute
+        }
+        _ => ChannelError::Unreachable,
+    }
+}
+
 /// A `Channel` backed by a WebSocket over a plain TCP connection.
 pub struct TcpChannel {
     stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
@@ -45,7 +63,10 @@ impl TcpChannel {
             false,
         )
         .await
-        .map_err(|_| ChannelError::Unreachable)?;
+        .map_err(|err| {
+            tracing::debug!(target: "flow", "[NET] connecting to {addr} failed: {err}");
+            connect_error(&err)
+        })?;
         Ok(Self { stream })
     }
 
@@ -108,6 +129,34 @@ mod tests {
     use super::*;
     use flow_core::protocol::{InputEvent, KeyboardEvent};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn no_route_to_host_is_kept_apart_from_other_connect_failures() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(
+            io_connect_error(&Error::from(ErrorKind::HostUnreachable)),
+            ChannelError::NoRoute
+        );
+        assert_eq!(
+            io_connect_error(&Error::from(ErrorKind::NetworkUnreachable)),
+            ChannelError::NoRoute
+        );
+        assert_eq!(
+            io_connect_error(&Error::from(ErrorKind::ConnectionRefused)),
+            ChannelError::Unreachable
+        );
+    }
+
+    #[tokio::test]
+    async fn connecting_where_nothing_listens_is_unreachable() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        drop(listener);
+        assert_eq!(
+            TcpChannel::connect(addr).await.err(),
+            Some(ChannelError::Unreachable)
+        );
+    }
 
     async fn connected_pair() -> (TcpChannel, TcpChannel) {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

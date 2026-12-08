@@ -11,4 +11,5 @@ pub mod memory;
 pub mod negotiate;
 pub mod noise;
 pub mod reconnect;
+pub mod retry;
 pub mod tcp;

@@ -104,6 +104,17 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 /// Pairing: how long the TCP connect may take before the other computer
 /// counts as not answering (a firewall that drops packets never refuses).
 const PAIRING_CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
+/// Pairing: how long, from the first attempt, a refused connection is
+/// retried (the other computer's Flow may still be starting).
+const PAIRING_REFUSED_RETRY_WINDOW: Duration = Duration::from_secs(6);
+/// Pairing: how long, from the first attempt, "no route to host" is
+/// retried. On macOS that is Local Network privacy: the first outgoing
+/// local connection of a new build raises the system prompt and fails, as
+/// does every one until the person answers. Long enough to read and answer
+/// the prompt; pairing goes ahead the moment they allow it.
+const PAIRING_NO_ROUTE_RETRY_WINDOW: Duration = Duration::from_secs(30);
+/// Pairing: the pause between connect attempts.
+const PAIRING_CONNECT_RETRY_PAUSE: Duration = Duration::from_millis(500);
 /// Pairing: how long the secure (Noise) handshake may take.
 const PAIRING_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -1840,16 +1851,12 @@ impl DaemonService {
         address: &ChannelAddress,
     ) -> Result<(PairingDecision, Vec<u8>), PairingFailure> {
         tracing::info!(target: "flow", "[PAIR] connecting to {address:?}");
-        let channel = match tokio::time::timeout(
-            PAIRING_CONNECT_TIMEOUT,
-            negotiate::connect_best_available(std::slice::from_ref(address)),
+        let channel = crate::channel::retry::retry_while(
+            || connect_for_pairing(address),
+            PairingFailure::connect_retry_window,
+            PAIRING_CONNECT_RETRY_PAUSE,
         )
-        .await
-        {
-            Ok(Ok(channel)) => channel,
-            Ok(Err(err)) => return Err(PairingFailure::ConnectRefused(err)),
-            Err(_) => return Err(PairingFailure::ConnectTimedOut),
-        };
+        .await?;
         let (mut session, peer_key) = match tokio::time::timeout(
             PAIRING_HANDSHAKE_TIMEOUT,
             self.security.initiate(channel, &self.identity),
@@ -2599,7 +2606,39 @@ enum PairingFailure {
     NoAnswer,
 }
 
+/// One pairing connect attempt, bounded by [`PAIRING_CONNECT_TIMEOUT`].
+async fn connect_for_pairing(address: &ChannelAddress) -> Result<Box<dyn Channel>, PairingFailure> {
+    match tokio::time::timeout(
+        PAIRING_CONNECT_TIMEOUT,
+        negotiate::connect_best_available(std::slice::from_ref(address)),
+    )
+    .await
+    {
+        Ok(Ok(channel)) => Ok(channel),
+        Ok(Err(err)) => {
+            if err == ChannelError::NoRoute {
+                tracing::info!(
+                    target: "flow",
+                    "[PAIR] no route to {address:?} yet (macOS: waiting for Local Network access?); retrying"
+                );
+            }
+            Err(PairingFailure::ConnectRefused(err))
+        }
+        Err(_) => Err(PairingFailure::ConnectTimedOut),
+    }
+}
+
 impl PairingFailure {
+    /// How long a pairing connect that failed like this is retried.
+    fn connect_retry_window(&self) -> Duration {
+        match self {
+            Self::ConnectRefused(ChannelError::NoRoute) => PAIRING_NO_ROUTE_RETRY_WINDOW,
+            Self::ConnectRefused(_) => PAIRING_REFUSED_RETRY_WINDOW,
+            // Already waited a full connect timeout; nothing answers.
+            _ => Duration::ZERO,
+        }
+    }
+
     fn log_detail(&self) -> String {
         match self {
             Self::ConnectRefused(err) => format!("connect failed: {err}"),
@@ -2622,6 +2661,7 @@ impl PairingFailure {
             _ => String::new(),
         };
         match self {
+            Self::ConnectRefused(ChannelError::NoRoute) => no_route_message(name, &at),
             Self::ConnectRefused(_) => format!(
                 "Couldn’t connect to {name}{at}. Make sure Flow is open on {name}, then try again."
             ),
@@ -2638,6 +2678,22 @@ impl PairingFailure {
                 "{name} didn’t answer in time. Try again, and accept the request on {name} when it appears."
             ),
         }
+    }
+}
+
+/// What to say when this computer had no route to the other one.
+fn no_route_message(name: &str, at: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!(
+            "macOS is blocking Flow from your local network, so it can’t reach {name}{at}. \
+             Turn Flow on in System Settings › Privacy & Security › Local Network, then try again. \
+             Pairing from {name} works too."
+        )
+    } else {
+        format!(
+            "There’s no route to {name}{at}: a firewall is rejecting Flow, or the computers are on \
+             different networks. Open Flow on {name} and finish its setup, then try again."
+        )
     }
 }
 
