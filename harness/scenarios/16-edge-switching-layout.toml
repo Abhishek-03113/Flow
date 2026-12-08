@@ -48,11 +48,28 @@ that = "active"
 on = "ctl"
 is = "beta"
 
-# Back left through B and A to the controller.
+# Back left through B and A to the controller. The edge the pointer came in
+# through only works as an exit once the pointer has moved away from it, so
+# jitter at the border can't flip control straight back.
 [[steps]]
 do = "move"
 on = "ctl"
-dx = -40
+dx = -10
+dy = 0
+[[steps]]
+do = "expect"
+that = "active"
+on = "ctl"
+is = "beta"
+[[steps]]
+do = "move"
+on = "ctl"
+dx = 40
+dy = 0
+[[steps]]
+do = "move"
+on = "ctl"
+dx = -80
 dy = 0
 [[steps]]
 do = "wait"

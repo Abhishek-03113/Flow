@@ -35,3 +35,16 @@ pub(crate) fn cursor_position() -> Option<(i32, i32)> {
     let location = CGEvent::new(source).ok()?.location();
     Some((location.x as i32, location.y as i32))
 }
+
+/// Whether macOS Secure Event Input is on (a focused password field, or a
+/// terminal's "Secure Keyboard Entry"). While it is, the OS hands key
+/// events to no event tap, so the keyboard can't be shared and keeps
+/// typing into this Mac. Flow can't override that; it can only say so.
+pub(crate) fn secure_input_active() -> bool {
+    #[link(name = "Carbon", kind = "framework")]
+    extern "C" {
+        fn IsSecureEventInputEnabled() -> u8;
+    }
+    // SAFETY: a plain HIToolbox query with no arguments and no side effects.
+    unsafe { IsSecureEventInputEnabled() != 0 }
+}

@@ -72,7 +72,7 @@ impl InputCapture for LinuxInputCapture {
         // Pass events must still reach the local session while grabbed.
         // Without uinput access capture still works, but a `Pass` while
         // grabbed is then lost.
-        let injector = match LinuxInputInjector::new() {
+        let injector = match LinuxInputInjector::relative() {
             Ok(injector) => Some(injector),
             Err(err) => {
                 tracing::warn!("no uinput pass-through for grabbed input: {err}");

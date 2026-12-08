@@ -14,9 +14,16 @@
 //! `unsafe` is contained in that trampoline, `run_capture_loop`, and
 //! `mod ffi`.
 //!
-//! While input is suppressed the cursor is also dissociated from the mouse
-//! (`CGAssociateMouseAndMouseCursorPosition`) so the local pointer stays
-//! parked; deltas keep arriving on the tap.
+//! While input is suppressed the local pointer must stay where it left.
+//! Dropping a motion event in the tap does not do that: the window server
+//! has already moved the cursor by the time the tap sees the event. And
+//! `CGAssociateMouseAndMouseCursorPosition` only holds the cursor while
+//! the calling app is in the foreground (`CGRemoteOperation.h`), which a
+//! tray app almost never is. So the cursor is *parked*: its position is
+//! recorded when suppression starts and every swallowed motion event warps
+//! it back there (as Deskflow does). Deltas keep arriving on the tap, so
+//! the remote screen still gets every movement. The dissociation is still
+//! requested, so the cursor doesn't even twitch while Flow is frontmost.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -31,10 +38,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use core_foundation::base::TCFType;
 use core_foundation::mach_port::{CFMachPort, CFMachPortRef};
 use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
+use core_graphics::display::CGDisplay;
 use core_graphics::event::{
     CGEvent, CGEventMask, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
     CGEventTapProxy, CGEventType, EventField,
 };
+use core_graphics::geometry::CGPoint;
 use core_graphics::sys::CGEventRef;
 use flow_core::input::{CaptureSink, Disposition, InputCapture};
 use foreign_types::ForeignType;
@@ -182,8 +191,9 @@ struct Context {
     /// (`TapDisabledByTimeout` / `TapDisabledByUserInput`). Only touched
     /// on the run-loop thread, so a non-atomic `Cell` is enough.
     mach_port: Cell<CFMachPortRef>,
-    /// Whether the cursor is currently dissociated from the mouse.
-    cursor_parked: Cell<bool>,
+    /// Where the cursor is held while input goes to another computer;
+    /// `None` while input is local.
+    park: Cell<Option<(f64, f64)>>,
 }
 
 fn run_capture_loop(
@@ -194,7 +204,7 @@ fn run_capture_loop(
         sink,
         translator: RefCell::new(EventTranslator::new()),
         mach_port: Cell::new(ptr::null_mut()),
-        cursor_parked: Cell::new(false),
+        park: Cell::new(None),
     });
     let ctx_ptr: *const Context = &*ctx;
 
@@ -220,6 +230,19 @@ fn run_capture_loop(
     if mach_port_ref.is_null() {
         let _ = ready.send(Err(MacosCaptureError::TapCreationFailed));
         return;
+    }
+    // A cursor warp suppresses local hardware events for 0.25 s by
+    // default. Parking warps on every swallowed motion event, so without
+    // this the deltas reaching the tap would stall and the remote pointer
+    // would stutter.
+    // SAFETY: a plain CoreGraphics call with a by-value argument.
+    let suppression = unsafe { ffi::CGSetLocalEventsSuppressionInterval(0.0) };
+    if suppression != 0 {
+        tracing::warn!(
+            target: "flow",
+            "[INPUT] could not turn off local event suppression (CGError {suppression}); \
+             the other computer's pointer may stutter"
+        );
     }
     // SAFETY: `CGEventTapCreate` returns its `CFMachPortRef` under the
     // Core Foundation create rule (the caller owns one reference); wrap it
@@ -259,7 +282,7 @@ fn run_capture_loop(
     // Reached only after `stop()` called `run_loop.stop()`, so the run
     // loop has stopped servicing the tap and no further callback can run.
     // Never leave the pointer parked on the way out.
-    set_cursor_parked(&ctx, false);
+    set_cursor_parked(&ctx, false, (0.0, 0.0));
     // `ctx`, `mach_port`, and `source` drop here.
 }
 
@@ -295,6 +318,17 @@ unsafe extern "C" fn event_tap_callback(
         etype,
         CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
     ) {
+        // While the tap is off, input reaches this Mac instead of the
+        // active screen. Worth a trace when that is being investigated.
+        tracing::warn!(
+            target: "flow",
+            "[INPUT] macOS turned the input tap off ({}); turning it back on",
+            if matches!(etype, CGEventType::TapDisabledByTimeout) {
+                "it answered too slowly"
+            } else {
+                "by user input"
+            }
+        );
         let port = ctx.mach_port.get();
         if !port.is_null() {
             // SAFETY: `port` is the tap's `CFMachPortRef`, still retained
@@ -327,7 +361,13 @@ unsafe extern "C" fn event_tap_callback(
             Some(input_event) => ctx.sink.on_event(&input_event) == Disposition::Swallow,
             None => ctx.sink.suppressing(),
         };
-        set_cursor_parked(ctx, ctx.sink.suppressing());
+        let location = cg.location();
+        let here = (location.x, location.y);
+        let suppressing = ctx.sink.suppressing();
+        set_cursor_parked(ctx, suppressing, here);
+        if swallow && suppressing && is_pointer_motion(etype) {
+            hold_cursor_at_park(ctx, here);
+        }
         swallow
     }));
 
@@ -393,18 +433,55 @@ mod ffi {
         pub fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
 
         /// Connects (non-zero) or disconnects (zero) mouse movement from
-        /// the on-screen cursor. Returns a `CGError` (0 = success).
+        /// the on-screen cursor. Returns a `CGError` (0 = success). Only
+        /// effective while this app is in the foreground.
         pub fn CGAssociateMouseAndMouseCursorPosition(connected: i32) -> i32;
+
+        /// How long local hardware events are suppressed after a cursor
+        /// warp or a posted event. Deprecated but still exported, and the
+        /// only switch that also covers `CGWarpMouseCursorPosition`.
+        pub fn CGSetLocalEventsSuppressionInterval(seconds: f64) -> i32;
     }
 }
 
-/// Parks (dissociates) or releases the cursor, only when that changes.
-fn set_cursor_parked(ctx: &Context, parked: bool) {
-    if ctx.cursor_parked.replace(parked) != parked {
-        // SAFETY: a plain CoreGraphics call with no pointer arguments.
-        unsafe {
-            ffi::CGAssociateMouseAndMouseCursorPosition(i32::from(!parked));
-        }
+/// The event types that move the pointer.
+fn is_pointer_motion(etype: CGEventType) -> bool {
+    matches!(
+        etype,
+        CGEventType::MouseMoved
+            | CGEventType::LeftMouseDragged
+            | CGEventType::RightMouseDragged
+            | CGEventType::OtherMouseDragged
+    )
+}
+
+/// Starts or ends parking, only when that changes. Parking starts at
+/// `here`, where the pointer is when input goes to another computer.
+fn set_cursor_parked(ctx: &Context, parked: bool, here: (f64, f64)) {
+    let was_parked = ctx.park.get().is_some();
+    if was_parked == parked {
+        return;
+    }
+    ctx.park.set(parked.then_some(here));
+    // SAFETY: a plain CoreGraphics call with no pointer arguments.
+    unsafe {
+        ffi::CGAssociateMouseAndMouseCursorPosition(i32::from(!parked));
+    }
+}
+
+/// Puts the cursor back on its parking spot if a motion moved it.
+fn hold_cursor_at_park(ctx: &Context, here: (f64, f64)) {
+    let Some(park) = ctx.park.get() else {
+        return;
+    };
+    if here == park {
+        return;
+    }
+    if CGDisplay::warp_mouse_cursor_position(CGPoint::new(park.0, park.1)).is_err() {
+        tracing::warn!(
+            target: "flow",
+            "[INPUT] could not hold the cursor in place while another computer is active"
+        );
     }
 }
 

@@ -63,12 +63,18 @@ that = "suppressed"
 on = "ctl"
 is = true
 
-# Down through its bottom edge and home again, at the mirrored position.
+# Down through its bottom edge and home again, at the mirrored position (after
+# moving away from the edge it came in through, which re-arms it).
 [[steps]]
 do = "move"
 on = "ctl"
 dx = 0
-dy = 40
+dy = -40
+[[steps]]
+do = "move"
+on = "ctl"
+dx = 0
+dy = 80
 [[steps]]
 do = "wait"
 that = "active"
