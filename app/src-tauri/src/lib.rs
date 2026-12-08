@@ -45,7 +45,23 @@ fn start_engine() -> Result<flow_daemon::engine::EngineHandle, String> {
     tauri::async_runtime::block_on(EngineRuntime::start(config)).map_err(|err| err.to_string())
 }
 
+/// WebKitGTK's DMA-BUF renderer kills the app on first launch under some
+/// Wayland compositors and GPU drivers ("Error 71 (Protocol error)
+/// dispatching to Wayland display"). Turn it off before the webview exists,
+/// unless the user already chose a value.
+#[cfg(target_os = "linux")]
+fn disable_webkit_dmabuf_renderer() {
+    const VAR: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+    if std::env::var_os(VAR).is_none() {
+        // Runs first in `run`, before any thread is spawned.
+        std::env::set_var(VAR, "1");
+    }
+}
+
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    disable_webkit_dmabuf_renderer();
+
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
