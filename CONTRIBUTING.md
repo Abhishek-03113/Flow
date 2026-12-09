@@ -1,105 +1,104 @@
 # Contributing to Flow
 
-Thanks for helping! Flow is a software KVM: one keyboard and mouse controlling several computers. The design lives in
-[`docs/redesign/PLAN.md`](docs/redesign/PLAN.md) and [`docs/adr/`](docs/adr/); read the plan's "Engineering rules" first.
-
-## Repository layout
-
-```
-core/            flow-core       protocol v2, input model, keymap model, settings/layout model (no OS deps)
-platform/        flow-platform   per-OS capture/injection + keymap loading
-daemon/          flow-daemon     the engine as a library + a headless `flow-daemon` binary
-harness/         flow-harness    virtual platform + multi-daemon scenario runner, CLI and HTML report
-app/             Tauri 2 desktop app
-  src-tauri/     flow-app        embeds the engine, tray, windows, Tauri commands/events
-  ui/            React + TypeScript + Vite frontend, Vitest + Playwright
-config/keymaps/  default per-OS keymaps (windows/macos/linux .toml), embedded at compile time
-docs/            adr/, redesign/, contracts/, progress/ (milestone screenshots)
-scripts/         dev.sh, the implementation behind the justfile
-```
-
-Some directories (`app/`, `harness/`) land incrementally during the 2.0 redesign; the task runner and CI skip what
-is not present yet.
+This guide covers setting up a checkout, the task runner, how to test, and what a pull request needs. For what the
+pieces are and how they fit, start with [`docs/architecture/overview.md`](docs/architecture/overview.md).
 
 ## Setup
 
-1. Install Rust via [rustup](https://rustup.rs). `rust-toolchain.toml` pins the version and components
-   (rustfmt, clippy) and rustup installs them automatically.
-2. Install Node 22 (only needed for `app/ui`).
-3. Optionally install [`just`](https://github.com/casey/just) (`cargo install just`, `brew install just`,
-   `winget install Casey.Just`). Without it, use `./scripts/dev.sh <verb>`, which has the same verbs.
-4. System dependencies:
-   - **Linux (Debian/Ubuntu):** `sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev`.
-     Real input capture needs read access to `/dev/input` and write access to `/dev/uinput`.
-   - **macOS:** `xcode-select --install`. At runtime grant Accessibility and Input Monitoring to the app.
-   - **Windows:** Visual Studio Build Tools (C++ workload) and the WebView2 runtime.
-5. Run `just setup` (prints the hints above and runs `npm ci` in `app/ui`).
+1. Install Rust with [rustup](https://rustup.rs). `rust-toolchain.toml` pins the version and components (rustfmt,
+   clippy), and rustup installs them on first use.
+2. Install Node 22. The UI (`app/ui`) and the Tauri build need it.
+3. Optionally install [`just`](https://github.com/casey/just) (`cargo install just`, `brew install just` or
+   `winget install Casey.Just`). Every `just` recipe calls `./scripts/dev.sh <verb>`, so the script works the same
+   without it.
+4. Install the system dependencies:
+   - **Debian/Ubuntu:**
+     `sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev`
+   - **Fedora:**
+     `sudo dnf install webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel`
+   - **macOS:** `xcode-select --install`.
+   - **Windows:** Visual Studio Build Tools with the C++ workload, and the WebView2 runtime.
+5. Run `just setup`. It prints the hint above for your OS and runs `npm ci` in `app/ui`.
+6. For the Playwright suites, install the browser once: `cd app/ui && npx playwright install chromium`.
+
+To capture and inject real input at runtime, Linux needs read access to `/dev/input` and write access to
+`/dev/uinput`, and macOS needs Accessibility and Input Monitoring granted to the app. The app's first-run setup
+handles both.
 
 ## Task runner
 
-| Verb | What it does |
+| Verb | What it runs |
 |---|---|
-| `just setup` | system-deps hint, `npm ci` in `app/ui` |
-| `just fmt` | `cargo fmt` (+ prettier when present) |
-| `just lint` | `cargo fmt --check`, `clippy -D warnings`, eslint, prettier, `tsc` |
-| `just test` | `cargo test --workspace` + Vitest |
-| `just e2e` | Playwright end-to-end tests against the UI |
-| `just harness` | run the multi-daemon scenario matrix and write the report |
-| `just dev` | `tauri dev` |
-| `just build` | `tauri build` (installers) |
-| `just daemon` | run the headless daemon |
-| `just ci` | everything CI runs (`SKIP_E2E=1 just ci` skips Playwright) |
+| `just setup` | System-dependency hint, `npm ci` in `app/ui` |
+| `just fmt` | `cargo fmt --all`, and prettier on the UI and design system |
+| `just lint` | `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, eslint, prettier, `tsc` |
+| `just test` | `cargo test --workspace` and Vitest |
+| `just e2e` | Playwright against the UI on mock data |
+| `just harness` | The scenario matrix, with reports in `target/harness-report/` |
+| `just dev` | `tauri dev` (run from `app/`) |
+| `just build` | `tauri build`, producing installers for the current OS |
+| `just daemon` | The headless `flow-daemon` |
+| `just ci` | `lint`, `test`, `harness`, then `e2e` (`SKIP_E2E=1 just ci` skips Playwright) |
+
+`just ci` covers the Linux part of CI. CI also runs clippy and the tests on macOS and Windows runners and the live
+Playwright suite (`npm run e2e:live` in `app/ui`); see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+## Testing
+
+- **Rust unit and integration tests:** `cargo test --workspace`. `daemon/tests/` runs whole engines over loopback,
+  including two engines pairing and switching (`two_engines.rs`) and the WebSocket contract (`ipc_protocol.rs`).
+- **Scenario harness:** `just harness` runs every scenario in `harness/scenarios/` on every OS pair, with real
+  engines on virtual operating systems. Narrow a run with `just harness --scenario 'held-*' --pairs win-mac`. Each
+  scenario is also a `cargo test -p flow-harness` test. Reference: [`docs/testing/harness.md`](docs/testing/harness.md).
+- **UI unit tests:** `npm test` in `app/ui` (Vitest).
+- **UI end-to-end:** `just e2e` drives the UI on mock data. `npm run e2e:live` in `app/ui` drives it against real
+  engines started by `flow-harness up`. See [`app/ui/README.md`](app/ui/README.md).
+- **Physical machines:** nothing above exercises the real OS hooks. Use
+  [`docs/testing/physical-test-script.md`](docs/testing/physical-test-script.md) for changes to `platform/`.
 
 ## Branches and commits
 
-Branch names are `<type>/<scope>-<desc>`, for example `feat/engine-controller-model`, `fix/platform-macos-modifiers`,
-`ci/platform-engineering`. Types: `feat`, `fix`, `refactor`, `test`, `chore`, `docs`, `ci`.
+Branch names are `<type>/<scope>-<desc>`, for example `feat/engine-controller-model` or
+`fix/platform-macos-modifiers`. Types: `feat`, `fix`, `refactor`, `test`, `chore`, `docs`, `ci`.
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org): `<type>(<scope>): <summary>`.
-Scopes: `core`, `engine`, `platform`, `keymap`, `app`, `ui`, `harness`, `ci`, `docs`.
+Commits follow [Conventional Commits](https://www.conventionalcommits.org): `<type>(<scope>): <summary>`. Common
+scopes: `core`, `engine`, `platform`, `keymap`, `app`, `ui`, `harness`, `pairing`, `setup`, `release`, `ci`, `docs`.
 
 ```
 feat(engine): add release_control command for the controlled side
 fix(platform): stop re-injecting remote key events on Windows
-refactor(keymap): load per-OS tables from config/keymaps
 test(harness): add macos<->linux pair to the scenario matrix
-ci: cache cargo builds in the rust job
 docs: document the keymap override format
 ```
 
-Use `!` or a `BREAKING CHANGE:` footer for incompatible protocol or settings changes, and update the contracts in
-`docs/contracts/` in the same commit.
+Mark incompatible changes to the UI contract or the settings format with `!` or a `BREAKING CHANGE:` footer, and
+update `docs/contracts/` (including its `CHANGELOG.md` and version) in the same commit.
 
-## Pull request checklist
+## Pull requests
 
-- [ ] `just ci` passes locally (or at least `just lint` and `just test`)
-- [ ] Tests added or updated; behaviour changes are covered by a harness scenario or unit test
-- [ ] Docs/contracts updated in the same PR (no stale README or `docs/contracts/` text)
-- [ ] UI changes include light and dark screenshots
-- [ ] No new `unwrap()`/`dbg!`/`todo!` in non-test code
-- [ ] Conventional commit titles; PR is focused on one concern
+- [ ] `just ci` passes locally, or at least `just lint` and `just test`.
+- [ ] Behaviour changes are covered by a unit test or a harness scenario.
+- [ ] Docs and `docs/contracts/` are updated in the same PR.
+- [ ] UI changes include light and dark screenshots.
+- [ ] No new `unwrap()`, `dbg!` or `todo!` in non-test code.
+- [ ] The PR has one concern and a conventional title.
 
-New crates must add `[lints]\nworkspace = true` to their `Cargo.toml` to inherit the shared lint policy
-(`[workspace.lints]` in the root `Cargo.toml`).
+The workspace lint policy lives in `[workspace.lints]` in the root `Cargo.toml`. A new crate opts in with:
 
-## Testing
+```toml
+[lints]
+workspace = true
+```
 
-- **Unit/integration:** `cargo test --workspace`; UI unit tests with `npm test` in `app/ui` (Vitest).
-- **Harness:** `just harness` starts N virtual daemons with virtual input devices, runs the OS-pair scenario matrix and
-  writes HTML/JSON/JUnit reports to `target/harness-report/` (CI uploads them as the `harness-report` artifact). No
-  hardware needed. `just harness --scenario 'held-*' --pairs win-mac` narrows a run; `flow-harness up` serves virtual
-  devices to the real UI. Reference: `docs/testing/harness.md`.
-- **E2E:** `just e2e` drives the real UI in headless Chromium with Playwright, against mock or real (virtual-platform)
-  daemons. Install the browser once with `cd app/ui && npx playwright install chromium`.
+## Progress screenshots
 
-## Screenshots policy
+Milestones that change the UI or behaviour commit a screenshot under `docs/progress/<track>/NN-<milestone>.png`:
+Playwright captures in light and dark for UI work, a rendering of test or harness output for engine work. Keep each
+PNG viewport-sized and free of real device names or keys.
 
-Every milestone that changes UI or behaviour commits a screenshot to `docs/progress/<track>/NN-<milestone>.png`:
-UI work as Playwright captures in light and dark; backend work as a rendering of the test or harness output.
-Keep each PNG small (viewport-sized, no secrets, no real device names or keys). The Playwright suites write
-their screenshots to git-ignored `app/ui/test-results*/screenshots/`; run them with `FLOW_UPDATE_PROGRESS_SHOTS=1`
-to refresh the committed ones in `docs/progress/`.
+The Playwright suites write screenshots to the git-ignored `app/ui/test-results*/screenshots/`. Run them with
+`FLOW_UPDATE_PROGRESS_SHOTS=1` to refresh the committed copies in `docs/progress/` instead.
 
 ## Security
 
-Report vulnerabilities privately; see [`SECURITY.md`](SECURITY.md).
+Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).

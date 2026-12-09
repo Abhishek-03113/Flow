@@ -1,126 +1,121 @@
 # Flow
 
-**One keyboard. One mouse. Multiple computers.**
-
-Flow is a cross-platform utility that lets you seamlessly control multiple computers with a single keyboard and mouse, switching the active machine with a dedicated keyboard shortcut — no specialized multi-device peripherals required.
-
-## The problem
-
-Power users and developers often work across multiple computers at once — a MacBook for personal work, a Windows/Linux machine for work or experimentation — which usually means two keyboards, two mice, extra cables and receivers, and a cluttered desk. Commercial multi-device peripherals solve this, but only if you buy new hardware.
-
-Flow recreates that experience entirely in software, reusing the keyboard and mouse you already own.
+Flow shares one computer's keyboard and mouse with your other computers over the local network. It runs on macOS,
+Windows and Linux, and needs no extra hardware.
 
 ## How it works
 
-Every computer runs Flow. One is the **controller**: it shares its physical keyboard and mouse. The others are **controlled**: they are driven by a controller. You move between screens with a shortcut (**Scroll Lock** by default), a "come back" shortcut, or by pushing the pointer through a screen edge. The role is a setting per computer, not a baton that passes around; see [ADR 0001](docs/adr/0001-controller-controlled-input-model.md).
+Every computer runs Flow and has one of two roles, set once per computer:
+
+- The **controller** has the keyboard and mouse you want to share. It captures input and decides which screen it goes
+  to.
+- A **controlled** computer is driven by a controller. Its own keyboard and mouse keep working locally and are never
+  forwarded.
+
+On the controller you move between screens with a switch shortcut (**Scroll Lock** by default), an optional "return
+home" shortcut, by pushing the pointer through a screen edge, or from the app. While another screen is active, the
+controller hides its own input from its local apps; the switch shortcut still works, so the keyboard you are holding
+can always bring control back.
 
 ```
-   Controller (has the keyboard + mouse)            Controlled
+   Controller (keyboard + mouse)                     Controlled
    ┌──────────────────────────┐   encrypted LAN   ┌─────────────┐
-   │ captures input, decides  │──────────────────►│ injects it  │
-   │ which screen it goes to  │◄──────────────────│             │
-   └──────────────────────────┘   heartbeat/Leave └─────────────┘
+   │ captures input, decides  │──── input ───────►│ injects it  │
+   │ which screen it goes to  │◄─── heartbeat ────│             │
+   └──────────────────────────┘                   └─────────────┘
 ```
 
-## Product principles
+Computers pair once with an explicit Accept on the receiving side. After that they prove their identity with Ed25519
+keys and talk over a Noise-encrypted connection. The reasoning behind the roles is in
+[ADR 0001](docs/adr/0001-controller-controlled-input-model.md).
 
-- **Invisible by default** — you should forget the software is running.
-- **Instant interaction** — switching computers should feel immediate.
-- **Native system integration** — behaves like an OS utility, not a traditional app.
-- **Zero physical clutter** — the software UX should reduce clutter, not add to it.
-- **Cross-platform first** — macOS, Windows, and Linux are all first-class.
-- **Progressive complexity** — simple by default, configurable for power users.
-- **UI and engine are separate** — the engine keeps running when the window is closed, and runs headless without any UI.
+## Status
 
-## Architecture
+Flow is pre-1.0 (version 0.1.0). The engine, the desktop app and the headless daemon are implemented, and the
+switching logic is tested on every OS pair against virtual operating systems (see
+[`docs/testing/harness.md`](docs/testing/harness.md)). The OS input adapters are unit-tested on macOS, Windows and
+Linux CI runners; behaviour on physical machines is checked by hand with
+[`docs/testing/physical-test-script.md`](docs/testing/physical-test-script.md), and
+[`docs/testing/user-journeys.md`](docs/testing/user-journeys.md) records what has been verified where.
 
-One engine, two ways to host it.
+Known limits:
 
-```
-┌──────────────────────────────────────────────┐   ┌──────────────────────┐
-│ Flow desktop app (Tauri 2, app/)             │   │ flow-daemon (headless)│
-│  React + TypeScript UI (app/ui) on the       │   │  servers, CI, tests   │
-│  @flow/design-system package                 │   │  loopback WebSocket   │
-│  tray menu + popover, notifications,         │   │  + token auth         │
-│  launch at login, permissions                │   └──────────┬───────────┘
-│  engine runs IN-PROCESS: no local socket     │              │
-└───────────────────────┬──────────────────────┘              │
-                        │ same commands, same events          │
-┌───────────────────────▼─────────────────────────────────────▼──────┐
-│ Engine library (daemon/)                                           │
-│  Engine::start → DaemonService: input routing, switching, pairing, │
-│  trust, discovery, per-peer links, settings, permissions,          │
-│  diagnostics. One dispatcher, one event stream, one config builder │
-└───────────────────────┬────────────────────────────────────────────┘
-                        │ PlatformBackend (native or virtual)
-              flow-platform: macOS · Windows · Linux input adapters
-```
+- On Linux the very first key of a switch still reaches local apps, because evdev delivers it to every reader before
+  Flow can grab the device.
+- Linux reports no pointer position to Flow, so a Linux controller switches by shortcut or from the app, not by screen
+  edges.
+- Bluetooth transport exists as a Linux-only building block behind a Cargo feature and is not used; connections are
+  TCP only.
 
-- **The engine owns everything the computer does**: global input capture and injection, hotkeys and edge switching, keymaps and remaps, networking (Noise + Ed25519, TCP, discovery), pairing and trust, OS permission probing. Platform differences live behind the `PlatformBackend` trait, so the engine also runs on a virtual backend with no input devices.
-- **The desktop app is a thin shell**: it embeds the engine, bridges `flow_command` / `flow://event` to the webview, and adds the tray, notifications and OS integrations. Closing the window hides it; Quit stops the engine. A second launch just shows the running app.
-- **The UI talks to an engine through `FlowClient`** (`app/ui/src/client`), which speaks the contract in [`docs/contracts/`](docs/contracts) over a transport: Tauri (production), WebSocket (`?daemon=ws://…` against `flow-daemon`, or the app with `FLOW_DEV_WS=1`) or an in-memory mock (`?scenario=…`) for development and tests.
-- **Keymaps and remap rules are configuration**, not code: defaults in `config/keymaps/`, user overrides in the config folder (**Open keymap folder** in the app).
-- **Design system**: `design-system/` is a reusable package (tokens, components, gallery); see its README and GUIDELINES.
+## Run it from source
 
-See [`docs/redesign/PLAN.md`](docs/redesign/PLAN.md) for the 2.0 redesign and [`docs/product/vision.md`](docs/product/vision.md) for the original vision (historical where it disagrees).
-
-## Project layout
-
-```
-app/src-tauri/  flow-app — the Tauri shell: engine host, command/event bridge,
-                tray, notifications, autostart, bundling (dmg/msi/nsis/deb/AppImage)
-app/ui/         React + TypeScript UI, FlowClient + transports, Vitest + Playwright
-design-system/  @flow/design-system — tokens, components, gallery
-core/           flow-core — protocol, device, control model, pairing, settings,
-                IPC envelope, input traits (no OS or transport code)
-daemon/         flow-daemon — the engine library and the headless binary
-platform/       flow-platform — per-OS input adapters and permission probes
-config/         keymaps/ — default per-OS key tables and remap rules (TOML)
-docs/           contracts/ (UI↔engine), adr/, redesign/, architecture/, archive/
-```
-
-## Quick start
-
-From a clean checkout (Rust via rustup, Node 22, and on Linux the packages listed in [`CONTRIBUTING.md`](CONTRIBUTING.md#setup)):
+You need Rust (installed with [rustup](https://rustup.rs); `rust-toolchain.toml` pins the version), Node 22, and on
+Linux the system packages listed in [CONTRIBUTING.md](CONTRIBUTING.md#setup).
 
 ```sh
-npm --prefix app/ui ci                  # UI dependencies
-npm --prefix app/ui run build           # the UI the app embeds
-cargo run -p flow-app                   # the desktop app (engine in-process)
-cargo run -p flow-daemon                # or: the headless engine (loopback WebSocket + token)
-just dev                                # or: the app with UI hot reload (tauri dev, run from app/)
-npm --prefix app/ui run dev             # the UI alone in a browser, on mock data (http://localhost:5173)
+npm --prefix app/ui ci
+npm --prefix app/ui run build
+cargo run -p flow-app
 ```
 
-**Network and logs.** Flow uses UDP `47824` (discovery) and TCP `47825` (connections) on the local network; on Linux the in-app setup opens them in ufw/firewalld. Logs are written to `<data dir>/logs/flow.log` (Linux: `~/.local/share/flow-daemon/logs/flow.log`; macOS: `~/Library/Application Support/dev.Flow.flow-daemon/logs/flow.log`).
+That starts the desktop app with the engine inside it. Other ways to run Flow:
 
-Tests: `cargo test --workspace`, `npm --prefix app/ui test`, `npm --prefix app/ui run e2e`, and `just harness` for the
-multi-device scenario matrix (no hardware needed). See `daemon/README.md` and `app/ui/README.md`.
+| Command | What it starts |
+|---|---|
+| `cargo run -p flow-daemon` | The headless engine, controlled over a loopback WebSocket. See [`daemon/README.md`](daemon/README.md). |
+| `just dev` | The desktop app with UI hot reload (`tauri dev`). |
+| `npm --prefix app/ui run dev` | The UI alone in a browser at `http://localhost:5173`, on mock data. See [`app/ui/README.md`](app/ui/README.md). |
 
-## Development
+Run only one copy of Flow per computer: the desktop app already contains the engine.
 
-Toolchain pinned via `rust-toolchain.toml`; common tasks run through `just` (or `./scripts/dev.sh <verb>`):
-`just setup`, `just lint`, `just test`, `just ci`. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup per OS,
-commit conventions and the PR checklist.
+Release builds (`.dmg`, `.msi`, NSIS `.exe`, `.deb`, `.AppImage`) are produced by the release workflow; see
+[`docs/release/bundling-and-release.md`](docs/release/bundling-and-release.md).
 
-## POC roadmap
+### Network and permissions
 
-The proof of concept validates the core interaction before investing in full platform complexity:
+Flow uses UDP port `47824` to discover other computers and TCP port `47825` for connections, both on the local network.
+Computers that cannot hear each other's broadcasts can still pair by typing an address.
 
-1. **Connectivity** — establish a reliable connection between two daemons. ✅ Implemented in the real Rust daemon (`docs/archive/tasks/daemon-todos.json` track G): TCP discovery, medium negotiation, and a real pairing handshake all work end to end, and are now wired into `main.rs` itself — two independently-started `flow-daemon` processes on the same network discover, pair, and reconnect each other with no test harness gluing the pieces together. Verified by automated tests against real sockets and by manually running the built binary in this container; not yet verified across two genuinely separate physical machines (this environment only has the one). Bluetooth discovery/channels remain standalone, tested building blocks behind the `bluetooth` feature, not wired into `main.rs` — see `daemon/README.md`'s top status line for the exact split.
-2. **Keyboard** — capture and transmit keyboard events. ◑ Real per-OS capture/injection (`flow-platform`, tracks E1/E4/E6) and a real streaming pipeline (track G8) exist and are wired into the daemon. The remaining gap is *local suppression*: capture is passive, so the sending machine must also stop its own OS processing the keystrokes it forwards. That's implemented on Linux (exclusive `EVIOCGRAB`) but **not on macOS or Windows**, where input currently reaches both machines at once. Only Linux capture/injection has run against real hardware in this project's own development environment (no macOS/Windows machine, no `/dev/input` in this container) — see "Local input suppression" and "Platform adapters" in `daemon/README.md`.
-3. **Mouse** — add movement, clicks, and scroll. ✅ Same `InputEvent`/pipeline covers mouse alongside keyboard from the start (`core::protocol::MouseEvent`) — not a separate later addition in the Rust implementation.
-4. **Switching** — implement Scroll Lock-based device switching. ✅ `docs/archive/tasks/daemon-todos.json` track F: a configurable switch-key binding (Scroll Lock is one of several presets), detected locally without needing any UI running.
-5. **Desktop app** — status, pairing, switch key, settings, tray. ✅ The Tauri app (`app/`) embeds the engine; the earlier Flutter client was retired (history in `docs/archive/`).
-6. **Reliability** — stress-test network interruptions, restarts, and rapid switching. ◑ Structured logging and per-task panic isolation exist and are tested (`docs/archive/tasks/daemon-todos.json` track I); real peer connections recover on their own via discovery's periodic re-announce redialing a paired device once it's reachable again (not `channel::reconnect::maintain_connection`'s exponential-backoff loop, which remains a standalone, tested building block `main.rs` doesn't call directly — see `daemon/README.md`), with a deterministic tie-break so two daemons starting simultaneously don't drop each other's connections. Genuine multi-hour/rapid-switching stress testing against real hardware hasn't happened — this environment can't run two real daemons against each other continuously.
-7. **Native daemon** — harden the POC into the production Rust daemon across macOS, Linux, and Windows. ✅ Every task in `docs/archive/tasks/daemon-todos.json` (tracks A-J) is done; see `daemon/README.md` for the full, honest account of what's verified how on each OS.
+The first-run setup asks for what each OS needs:
 
-## Success criteria
+- **macOS:** Accessibility (to inject input) and Input Monitoring (to capture it, controller only).
+- **Linux:** read access to `/dev/input`, write access to `/dev/uinput`, and the two ports in ufw or firewalld when
+  either is active. One administrator prompt sets all of it up.
+- **Windows:** firewall rules for the two ports, behind one UAC prompt.
 
-**POC:** two computers connect reliably, keyboard/mouse events are transmitted with low perceptible latency, Scroll Lock switching feels instantaneous, and the system runs continuously without excessive resource usage. *Status: implemented and unit-tested end to end on the TCP medium, but never demonstrated on two physical machines, and local input suppression — without which input reaches both computers instead of just the active one — is Linux-only so far.*
+### Logs
 
-**Product:** installation takes minutes, pairing is nearly effortless, switching is instant, the daemon is effectively invisible, the UI feels native on every OS, and users never have to think about which computer their peripherals are connected to.
+Logs go to `<data dir>/logs/flow.log`:
 
-## North star
+| OS | Data directory |
+|---|---|
+| Linux | `~/.local/share/flow-daemon` |
+| macOS | `~/Library/Application Support/dev.Flow.flow-daemon` |
+| Windows | `%APPDATA%\Flow\flow-daemon\data` |
 
-One desk. Multiple computers. One keyboard. One mouse. No hardware switching, no extra peripherals, no messy desk, no complicated setup — just press a key and continue working.
+`FLOW_DATA_DIR` overrides the data directory. The app's **Export Diagnostics** writes a JSON bundle with settings,
+devices (without keys), connection state and the recent log.
+
+## Repository layout
+
+```
+app/src-tauri/   flow-app: the Tauri 2 desktop app (engine host, tray, windows, OS integrations, bundling)
+app/ui/          React + TypeScript UI, its engine client and transports, Vitest and Playwright suites
+design-system/   @flow/design-system: tokens, CSS and React components used by the UI
+core/            flow-core: shared types (devices, settings, wire protocol, keymaps) with no OS or I/O code
+daemon/          flow-daemon: the engine library and the headless binary
+platform/        flow-platform: per-OS input capture, injection and permission setup
+harness/         flow-harness: runs many engines on virtual operating systems for scenario tests
+config/keymaps/  default per-OS key tables and remap rules, embedded at compile time
+landing/         static product page
+packaging/       service files for running the headless daemon at login
+docs/            contracts, architecture, testing, release notes, decisions, plans
+```
+
+[`docs/README.md`](docs/README.md) lists every document and says which ones describe the current code and which are
+historical.
+
+## Contributing
+
+Setup per OS, the task runner, commit conventions and the PR checklist are in [CONTRIBUTING.md](CONTRIBUTING.md).
+Report security problems privately as described in [SECURITY.md](SECURITY.md).
