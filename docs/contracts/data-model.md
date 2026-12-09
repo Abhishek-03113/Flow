@@ -49,7 +49,7 @@ Health of *this machine's* connection to the daemon and, by extension, the activ
 | `reconnecting` | Was connected, lost the link, retrying automatically. | Amber dot (pulsing), banner with **Cancel**. |
 | `disconnected` | Daemon unreachable and not retrying (or the active device dropped and nothing has taken over). | Gray dot, banner with **Retry**. |
 | `error` | Daemon reachable but input sharing is failing for a reason other than permission (e.g. injection failing). | Red dot, banner with **Retry**. |
-| `permissionRequired` | The daemon needs an OS input-capture permission (macOS Accessibility, Windows input access, Linux input device access) before it can do anything. | Red dot, banner with **Allow**, routes to the permission step. |
+| `permission_required` | The daemon needs an OS input-capture permission (macOS Accessibility, Windows input access, Linux input device access) before it can do anything. | Red dot, banner with **Allow**, routes to the permission step. |
 
 ## Pairing
 

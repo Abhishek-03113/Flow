@@ -29,7 +29,7 @@ is for.
  │  │           capturing, suppressed, cursor             │  │
  │  └──────────────────────────┬──────────────────────────┘  │
  │      real discovery (UDP, explicit loopback targets),     │
- │      real pairing + Noise, protocol v2 over loopback TCP  │
+ │      real pairing + Noise, protocol v3 over loopback TCP  │
  │  ┌──────────────────────────┴──────────────────────────┐  │
  │  │ VirtualDevice "ctd" (macos) ... same shape          │  │
  │  └─────────────────────────────────────────────────────┘  │
