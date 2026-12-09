@@ -16,16 +16,17 @@ guidance text.
 ### 2. Version display and update check (G-57)
 General → About shows only the app name.
 - Show the app version from Tauri (`app.package_info().version`).
-- Add "Check for updates" using `tauri-plugin-updater`. This depends on signed release artifacts
-  (see 5).
+- Add "Check for updates" using `tauri-plugin-updater`. The release workflow already signs every
+  installer with the Tauri updater key (`app/src-tauri/signing-key.pub`); the plugin and an update
+  manifest are still missing.
 - Area: `app/src-tauri`, `app/ui/src/features/general`.
 
 ### 3. Rename a computer (G-58, G-28)
-Device names are read-only.
-- Add a `set_device_name {name}` command that persists the name and sends it to paired peers in the
-  link handshake.
+This computer's name comes from the hostname or `FLOW_DEVICE_NAME`. Since contract 0.3.0 peers already
+pick up a changed name from the link `Hello`, so only the local side is missing.
+- Add a `set_device_name {name}` command that persists the name.
 - Add a rename field for "This computer" on the Computers page.
-- Contract change: bump to 0.3.0.
+- Contract change: next minor version.
 - Area: `daemon/src/service`, protocol `Hello`, `docs/contracts/`, `app/ui/src/features/devices`.
 
 ### 4. Translations (G-56)
@@ -34,10 +35,10 @@ All copy is English, but it is already centralised in `app/ui/src/copy.ts` and r
 `locales/en.json` as the first catalogue.
 
 ### 5. Signed and notarised installers
-`release.yml` builds unsigned bundles.
-- Add macOS signing and notarisation (Developer ID certificate, notarytool) and Windows Authenticode
-  signing for the msi and nsis installers. Both read their secrets from repository secrets.
-- Prerequisite for the updater (2).
+`release.yml` passes the Apple signing and notarisation secrets to `tauri-action` when they are set, but
+none are configured, so macOS builds are ad-hoc signed. Windows Authenticode signing is not set up.
+- Configure the Apple secrets (Developer ID certificate, Apple ID, team) and a Windows signing command
+  for the msi and nsis installers.
 - Needs the owner's certificates and an Apple Developer account.
 
 ## Improvements
@@ -68,26 +69,24 @@ Shortcuts, General, Diagnostics, tray) in light and dark, and fix the violations
 per-computer UI from the device fields.
 - Contract change.
 
-### 10. Architecture overview (H-12)
-`docs/architecture/implementation-map.md` describes the removed V1 data path (pipeline, ownership,
-hotkey runner, Primary/Secondary). Replace it with a current overview with a mermaid diagram:
-engine library, router and roles, link and pairing, the Tauri shell, the headless daemon, the harness
-and the live E2E.
-
-### 11. Remove stale wording (H-13)
-Text that still refers to the old pipeline, the hotkey runner, "Flutter↔daemon" or "slave":
-- the README roadmap
-- `daemon/README.md`
+### 10. Remove stale wording in code comments (H-13)
+The docs were updated; these code comments still refer to the old pipeline, the hotkey runner,
+"Flutter↔daemon" or "slave":
 - `daemon/src/ipc/server.rs`
 - `daemon/examples/drive_two_daemons.rs`
 - `platform/src/windows/{mod,inject_translate}.rs`
 
-### 12. Small cleanups
-- H-17: document `open_main_window` (answered by the desktop shell, never the engine) in
-  `docs/contracts/daemon-ipc.md`.
-- H-19: `just lint` runs prettier twice (`scripts/dev.sh`).
+These comments point at `daemon/README.md` sections that no longer exist ("Auto-reconnect", "E1: Linux
+capture via evdev", "E2: Linux injection via uinput"):
+- `daemon/src/logging.rs`
+- `daemon/src/ipc/server.rs`
+- `daemon/examples/linux_input_echo.rs`
 
-### 13. Hardware validation
+Done since this list was written: the architecture overview (H-12, now
+`docs/architecture/overview.md`), documenting `open_main_window` (H-17) and the duplicate prettier run
+in `just lint` (H-19).
+
+### 11. Hardware validation
 Run `docs/testing/physical-test-script.md` on real Windows, macOS and Linux machines. It covers what
 has never run on real hardware:
 - the Windows LL hooks and the macOS event tap

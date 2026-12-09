@@ -30,7 +30,8 @@ Keep this doc open on a phone or tablet, not on either machine under test.
 > active. Scroll Lock on the controller's own keyboard always returns home, and quitting the
 > app or daemon releases everything. In Round 2 the Mac is the controller: before starting it,
 > open an **SSH session into the Mac** from the Windows PC (`ssh you@mac.local`) and keep
-> `killall flow-app flow-daemon` ready; it removes the event tap immediately.
+> `killall flow-app Flow flow-daemon` ready (`flow-app` when started with `cargo run`, `Flow` when installed); it
+> removes the event tap immediately.
 
 ---
 
@@ -46,13 +47,16 @@ cargo run -p flow-app
 ```
 
 Headless alternative (no UI on that machine; attach a UI later with
-`?daemon=ws://127.0.0.1:47823&token=<contents of ~/.flow/ipc.token>`, see `daemon/README.md`):
+`?daemon=ws://127.0.0.1:47823&token=<contents of ~/.flow/ipc.token>`, see `daemon/README.md`).
+`FLOW_SECURITY=insecure` only takes effect together with `FLOW_DEV=1`; it turns off encryption and accepts
+pairing without a prompt, so a headless machine can pair with nobody at it. Both machines must then run this way,
+because an insecure engine cannot complete a handshake with a secure one. Use it on a trusted network only:
 
 ```sh
 # Windows (PowerShell)
-$env:FLOW_SECURITY = "insecure"; $env:RUST_LOG = "flow=debug"; cargo run -p flow-daemon
+$env:FLOW_DEV = "1"; $env:FLOW_SECURITY = "insecure"; $env:RUST_LOG = "flow=debug"; cargo run -p flow-daemon
 # macOS
-FLOW_SECURITY=insecure RUST_LOG=flow=debug cargo run -p flow-daemon
+FLOW_DEV=1 FLOW_SECURITY=insecure RUST_LOG=flow=debug cargo run -p flow-daemon
 ```
 
 `RUST_LOG=flow=debug` gives the product-level trail without dependency noise:
@@ -178,7 +182,7 @@ own events while Windows is active, and the Mac's injected events must not be re
 1. [ ] **One-key pre-flight.** Press Scroll Lock on the Mac keyboard (a Mac keyboard without
        Scroll Lock uses **F13**, set in Keyboard & Shortcuts). Type a single `k`. → It appears
        on Windows and not on the Mac. Switch back with the same key. → The Mac keyboard works
-       normally. If the Mac's input feels wedged: `killall flow-app flow-daemon` over SSH.
+       normally. If the Mac's input feels wedged: `killall flow-app Flow flow-daemon` over SSH.
 2. [ ] **Echo check.** Switch to Windows and type `abcdef` on the Mac. → Windows shows exactly
        `abcdef` once.
 3. [ ] Repeat Round 1 steps 2–13 with the machines swapped (keyboard, modifiers, mouse,

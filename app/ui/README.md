@@ -1,6 +1,19 @@
 # Flow UI (React + TypeScript + Vite)
 
-Frontend for the Tauri 2 app in `../src-tauri`. One `FlowClient` talks to an engine through a pluggable `Transport`:
+Frontend for the Tauri 2 app in `../src-tauri`.
+
+```sh
+npm ci
+npm run dev        # http://localhost:5173 on mock data
+```
+
+Add `?daemon=ws://127.0.0.1:47823&token=<token>` to drive a running `flow-daemon` instead (token in
+`~/.flow/ipc.token`), or run the whole app with `just dev` from the repository root.
+
+## Transports
+
+One `FlowClient` (`src/client/flowClient.ts`) talks to an engine through a pluggable `Transport`; screens never use a
+transport directly. The commands and events are specified in [`docs/contracts/`](../../docs/contracts/README.md).
 
 | Transport            | Selected when                          | Notes                                                                                                     |
 | -------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -8,7 +21,7 @@ Frontend for the Tauri 2 app in `../src-tauri`. One `FlowClient` talks to an eng
 | `WebSocketTransport` | `?daemon=ws://127.0.0.1:47823&token=…` | daemon IPC contract; token is the `Sec-WebSocket-Protocol` subprotocol                                    |
 | `MockTransport`      | otherwise                              | in-memory engine; `?scenario=<name>&os=macos\|windows\|linux&fast=1`, `window.__flowMock` test hooks      |
 
-Mock scenarios: `fresh-install two-devices three-devices controlling-remote controlled role-conflict permission-missing connecting reconnecting disconnected error pairing-request no-devices`.
+Mock scenarios (`src/client/mockScenarios.ts`): `fresh-install two-devices three-devices controlling-remote controlled role-conflict permission-missing connecting reconnecting disconnected error pairing-request no-devices`.
 
 Routes (hash): `#/home #/devices #/shortcuts #/general #/diagnostics #/tray` plus dev-only `#/design` (component gallery) and `#/debug` (engine inspector).
 

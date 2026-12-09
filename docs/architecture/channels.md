@@ -1,44 +1,22 @@
-# Channels: the daemon-to-daemon communication abstraction
+# Daemon-to-daemon connections
 
-**Status: G1-G8 and the H-track security work (H1-H4) are all done — `docs/archive/tasks/daemon-todos.json` tracks A-J are entirely complete.** The `Channel` trait and its vocabulary (`ChannelKind`, `ChannelAddress`, `ChannelMessage`, `ChannelError`) exist in `core/src/channel/mod.rs` exactly as drafted here — replacing the earlier `core::transport::Transport` placeholder. `TcpChannel` and `BluetoothChannel` (Linux-only, `bluetooth` Cargo feature) both implement it against real sockets; `discovery::tcp`/`discovery::bluetooth` produce `DiscoveredPeer` values; `connect_best_available` (`daemon/src/channel/negotiate.rs`) picks between them; `daemon/src/channel/handshake.rs` carries a real pairing handshake over any `Channel`, wired into `DaemonService`'s pairing state machine; `pipeline::send_while_active`/`::receive_and_inject` (G8) stream `InputEvent`s end to end, gated by device-switch state and a replay guard (H4); `NoiseChannel` (H3) authenticates and encrypts every message, bound to each side's `H1` identity; `daemon/src/channel/gate.rs::accept_trusted` (H4) rejects an untrusted peer before any input can flow; `daemon/src/channel/reconnect.rs::maintain_connection` (I1) re-negotiates and reconnects with backoff on a dropped connection. Every one of these is proven by real tests against real sockets — see `daemon/README.md`'s Channels/Security/Auto-reconnect sections for exactly what is and isn't verified in this project's own development environment (no second machine, no Bluetooth adapter). **Not yet wired into `main.rs`**: no incoming-connection accept loop runs in the actual daemon binary, so these remain real, tested, standalone building blocks rather than the thing running when you start `flow-daemon` today — the same honest boundary `daemon/README.md`'s own top status line states. Version **0.1.0**.
+This page covers how two Flow engines find each other, prove who they are, and exchange messages. It is not the
+UI-to-engine interface; that is [`../contracts/`](../contracts/README.md), and a UI never sees anything described
+here. For where this fits in the engine, see [`overview.md`](overview.md).
 
-## What this is, and what it isn't
+## Layers
 
-A **Channel** is a connection between two Flow daemons, established over whichever medium is actually available: **TCP** (Wi-Fi / local network) or **Bluetooth**. It carries the traffic `docs/product/vision.md` §9-§11 calls "Remote Transport" — pairing handshakes and input events between two machines.
+```
+ link.rs              Hello, Enter/Leave/Input, Arrangement, Heartbeat, Goodbye   (protocol version 3)
+ security/            Noise_XX session bound to each side's Ed25519 identity, trust-store check
+ channel/             Channel trait: TcpChannel (WebSocket over TCP); BluetoothChannel (feature-gated, unused)
+ discovery/           UDP announces on 47824, plus remembered addresses for reconnecting
+```
 
-This is **not** the [`docs/contracts/`](../contracts) directory's concern. That directory documents the local IPC boundary between the UI and *this machine's own* engine — a different boundary, with a different lifetime and a different trust model (`docs/contracts/README.md` ground rule 3 already draws this line for `core::protocol`; Channels is the same distinction applied to the abstraction that carries that protocol). Nothing in this document changes `docs/contracts/`.
-
-**Why documented separately, but not independently:** Channels is Rust-only today — the UI never sees a `Channel`. But `DaemonLinkState` (a UI-visible contract type) already represents *this machine's* link health, and it's a reasonable future step for the UI to want to know *how* it's connected (e.g. a tray tooltip reading "Connected via Bluetooth"). If that happens, it's a `docs/contracts/data-model.md` change coordinated with this document, not a silent one — this doc uses the same wire-example, versioned, explicit-scope style as `docs/contracts/` specifically so that reconciliation is easy whenever it happens, not because the two are the same contract today.
-
-## The abstraction
+Every layer above `channel/` is written against the `flow_core::channel::Channel` trait and never names a concrete
+transport:
 
 ```rust
-// flow-core::channel
-
-pub enum ChannelKind {
-    Tcp,
-    Bluetooth,
-}
-
-pub enum ChannelAddress {
-    Tcp(SocketAddr),
-    Bluetooth(BluetoothAddr),
-}
-
-pub enum ChannelMessage {
-    Input(InputEvent),           // core::protocol — keyboard/mouse events
-    Pairing(PairingWireMessage), // pairing handshake, travels over the same channel
-    Heartbeat,                   // liveness, used by auto-reconnect (docs/archive/tasks/todos.json I1)
-}
-
-pub enum ChannelError {
-    ConnectionLost,
-    Unreachable,
-    Serialization(String),
-    UnsupportedMedium,
-    // ...
-}
-
 #[async_trait]
 pub trait Channel: Send {
     fn kind(&self) -> ChannelKind;
@@ -48,67 +26,129 @@ pub trait Channel: Send {
 }
 ```
 
-Nothing above mentions a WebSocket, a TCP socket, or a Bluetooth crate. That's deliberate: everything downstream of this trait — pairing, input streaming, encryption — is written once, against `Channel`, and works identically regardless of which concrete implementation is underneath. This is the same open/closed discipline the project applies to `InputCapture`/`InputInjector` (per-OS adapters behind one trait) and `Storage` (SQLite behind repository types), now applied to the network boundary.
+## Transport
 
-## Concrete implementations
+`TcpChannel` (`daemon/src/channel/tcp.rs`) carries `ChannelMessage`s as WebSocket messages over TCP, using
+`tokio-tungstenite` with messages capped at 256 KiB. The peer listener binds `0.0.0.0:47825` (`PEER_PORT`, override
+with `FLOW_PEER_PORT`); a second instance on the same machine that finds the port taken falls back to an ephemeral
+port and announces that one.
 
-### `TcpChannel`
+`channel::negotiate::connect_best_available` is the only code that knows which transports exist. It picks TCP
+whenever the address list has one. `channel::retry::retry_while` repeats a first connect for as long as the failure is
+worth waiting out, for example while the other computer is still starting or macOS is still showing its Local Network
+prompt.
 
-Wraps `tokio-tungstenite` — a WebSocket connection over the local network, matching `docs/product/vision.md` §10's stated initial transport ("WebSocket over the local network... simple implementation, easy debugging, cross-platform support, low latency"). `tokio-tungstenite` is used *only* inside this module; nothing else in the daemon imports it directly.
+`ChannelError::NoRoute` reports "no route to host", which on macOS usually means Local Network access was denied and
+elsewhere a firewall or a different subnet.
 
-- Higher throughput, lower latency than Bluetooth — the right default whenever both devices share a network.
-- Discovery: mDNS or a lightweight UDP broadcast announcing `{name, os, discovery_port}` (`docs/archive/tasks/daemon-todos.json` G3).
+### Bluetooth
 
-### `BluetoothChannel`
+`channel/bluetooth.rs` (RFCOMM) and `discovery/bluetooth.rs` exist behind the `bluetooth` Cargo feature. They build
+on Linux only (`bluer`, BlueZ) and nothing in the engine calls them, so Flow connects over TCP only. To check they
+still compile and pass their unit tests:
 
-Wraps a Bluetooth crate over **RFCOMM** (Bluetooth Classic) — an ordered byte stream, the same shape TCP gives, unlike BLE/GATT's small-MTU characteristic model which doesn't fit a continuous input-event stream well. `docs/product/vision.md` §10: "Bluetooth — useful when devices are nearby and the user does not want to depend on the local network."
-
-- **Linux-first.** The `bluer` crate (BlueZ D-Bus bindings) is the only mature, high-level option available to build and test in this project's development environment.
-- **macOS/Windows: honest gap, not glossed over.** Neither platform has an equally mature high-level Rust crate for Bluetooth Classic RFCOMM as of this writing (macOS would mean hand-written IOBluetooth bindings; Windows means the WinRT Bluetooth APIs). `docs/archive/tasks/daemon-todos.json` G4 is written and cross-compile-checked for both, but flags this gap explicitly in its `buildNote` rather than claiming parity with Linux.
-- Discovery: platform Bluetooth scan/advertisement (`docs/archive/tasks/daemon-todos.json` G5), producing the same `DiscoveredPeer` shape TCP discovery does.
-
-## Negotiation and fallback
-
-A peer may be reachable over one medium or both. `docs/archive/tasks/daemon-todos.json` G6 (`connect_best_available`) picks:
-
-1. **TCP, if the peer is reachable that way.** Higher throughput and lower latency matter most for a continuous mouse-move stream — this is the common case (two machines on the same Wi-Fi/LAN).
-2. **Bluetooth, otherwise.** Nearby-but-no-shared-network is exactly the case `vision.md` calls out for Bluetooth.
-3. **`ChannelError::Unreachable`** if neither medium can reach the peer — surfaced up as a real error, not a hang.
-
-This is the *only* place in the daemon that knows both concrete `Channel` types exist. Everything above it (pairing, streaming, encryption) only ever holds a `Box<dyn Channel>`.
-
-Auto-reconnect (`docs/archive/tasks/daemon-todos.json` I1) re-runs this negotiation on every retry rather than reusing the original medium — the medium that worked when a device was paired (e.g. home Wi-Fi) may not be the one available when the link drops and needs to recover (e.g. away from that network, only Bluetooth-reachable).
-
-## Security
-
-`NoiseChannel` (`daemon/src/channel/noise.rs`, `docs/archive/tasks/daemon-todos.json` H3, landed) is a `Channel` that wraps *any other* `Channel`, layering an authenticated [Noise protocol](http://www.noiseprotocol.org/) (`Noise_XX`, via the `snow` crate) session over it. Because it's written against the `Channel` trait rather than a concrete medium, encryption is identical whether the inner channel is `TcpChannel` or `BluetoothChannel` — one implementation, not two. Its Noise handshake itself uses a fresh, per-connection X25519 keypair rather than each side's persisted `H1` ed25519 identity directly (the two are different DH-vs-signing primitives; see `daemon/src/channel/noise.rs`'s own doc comment for why converting between them was deliberately avoided) — the session is instead *bound* to each side's `H1` identity by a signed handshake-transcript exchange immediately after the Noise handshake completes, exposed via `NoiseChannel::peer_identity()`.
-
-Trust (`docs/archive/tasks/daemon-todos.json` H2, backed by `P4`) and replay protection (H4, both landed) sit at the same medium-agnostic level: `daemon/src/channel/gate.rs`'s `accept_trusted` checks an incoming connection's Noise-proven identity against the persisted device/trust table before returning a usable channel, and `pipeline::receive_and_inject` drops any `Input` message whose timestamp doesn't strictly increase from the last accepted one — a replay/sequence check reusing the timestamp every `InputEvent` already carries rather than a separate counter. Both run the same way regardless of which `Channel` implementation delivered the connection.
-
-## Wire shape (target, not yet implemented)
-
-`ChannelMessage` is serialized with the same discipline as the local IPC contract — `snake_case`, `serde`-derived, no hand-written framing:
-
-```json
-// Input
-{ "type": "input", "event": { "type": "keyboard", "event": "keydown", "key": "A", "modifiers": ["Shift"], "timestamp_ms": 123456789 } }
-
-// Pairing (request/response wrap core::pairing types)
-{ "type": "pairing", "request": { "device_name": "MacBook", "address": "192.168.1.42:47900" } }
-
-// Heartbeat
-{ "type": "heartbeat" }
+```sh
+cargo test -p flow-daemon --features bluetooth
+cargo clippy -p flow-daemon --features bluetooth --all-targets -- -D warnings
 ```
 
-This is intentionally close in spirit to `docs/contracts/daemon-ipc.md`'s envelope (a tagged JSON message, one obvious shape per message kind) without being the same contract — see "What this is, and what it isn't" above.
+Their round-trip tests are `#[ignore]`d because they need a real adapter and `bluetoothd`.
 
-## Deliberately out of scope for 0.1.0
+## Discovery
 
-- **BLE (GATT-based) Bluetooth** — RFCOMM only. GATT's characteristic/MTU model doesn't suit a continuous event stream and would need a materially different `BluetoothChannel` design.
-- **Simultaneous multi-path** (using TCP and Bluetooth at once, or roaming between them mid-session without a reconnect) — G6 picks one medium per connection attempt; switching happens only via I1's reconnect-and-renegotiate, not live.
-- **>2-device Channel topologies** — matches `docs/contracts/daemon-ipc.md`'s own scope note; a `Channel` is a point-to-point link between exactly two daemons.
-- **Exposing Channel/medium state to the UI contract** — see "What this is, and what it isn't" above. Tracked as a future `docs/contracts/` change, not part of this document's scope.
+`discovery/tcp.rs` runs one UDP socket on port `47824` (`FLOW_DISCOVERY_PORT`). Every 5 seconds it sends an announce
+to the subnet broadcast address of each IPv4 interface, plus `255.255.255.255`, and it answers announces it hears with
+a unicast reply. An announce is JSON:
 
-## Change history
+| Field | Meaning |
+|---|---|
+| `name`, `os` | Shown in the pairing list. |
+| `channel_port` | The TCP port this computer's peer listener actually bound. |
+| `instance_id` | The sender's identity, used only to ignore its own echoed broadcasts. Never used for trust. |
+| `proto` | Announce format, `2` since Flow 3. Older peers omit it. |
+| `role` | The sender's role, so the UI can explain a same-role pairing before it is attempted. |
+| `reply` | `true` on an answer; answers are never answered. |
 
-- **0.1.0** (draft) — initial design: `Channel` trait, `TcpChannel`, `BluetoothChannel`, negotiation/fallback, `NoiseChannel` layering. Not yet implemented; see `docs/archive/tasks/daemon-todos.json` track G.
+`FLOW_DISCOVERY_TARGETS` (comma-separated `host:port`) replaces broadcast with fixed targets, which is how the tests
+and the harness keep engines in one process from seeing each other or the LAN.
+
+Discovery is a hint, not a requirement:
+
+- Paired computers store each other's last address. The engine's reconnect supervisor (`service/reconnect.rs`)
+  redials those addresses with backoff, so paired computers reconnect on networks that drop broadcast.
+- `pair_with_address` pairs with a typed `host` or `host:port` without any discovery.
+
+When discovery finds nothing, check in this order: the startup log line that lists the announce destinations (a VPN
+or virtual adapter may be taking the broadcast), the host firewall (UDP `47824` and TCP `47825`), and whether both
+computers are on the same subnet and Wi-Fi network without client isolation.
+
+## Identity, encryption and trust
+
+Each engine has an Ed25519 identity keypair stored in its database (`daemon/src/identity/`). The device id of a peer
+is derived from its public key.
+
+Every connection, inbound or outbound, starts with `security::Security::initiate` or `accept`:
+
+1. `NoiseChannel` (`channel/noise.rs`) runs a `Noise_XX` handshake with a fresh X25519 key per connection, using the
+   `snow` crate.
+2. Each side then signs the Noise handshake hash with its Ed25519 key and sends `{public_key, signature}` over the
+   encrypted session. That binds the session to a proven identity. Everything after this, including every
+   `ChannelMessage`, travels encrypted inside `ChannelMessage::Noise` frames.
+3. The responder (`DaemonService::accept_incoming_peer_channel`) looks the proven key up in the device table:
+   - a paired key gets a link;
+   - an unknown key is treated as a pairing attempt and waits for the local user to accept or reject it.
+
+The Noise-to-Ed25519 binding is this project's own construction and has not had an independent security review.
+
+### Pairing
+
+The pairing handshake (`channel/handshake.rs`) sends `PairingRequest` and `PairingDecision` inside
+`ChannelMessage::Pairing`, over the already-encrypted session. Both computers show the same verification code,
+derived from both proven public keys (`pairing_fingerprint::pairing_code`), so a user can tell whether a third
+machine is in the middle. On the receiving side:
+
+- No UI connected: the request is rejected.
+- No answer within 30 seconds: rejected.
+- Only one request is shown at a time; others are rejected while one is pending.
+- If the initiator cancels, the request is withdrawn from the receiving UI.
+
+Accepting stores the peer's public key, which makes it trusted for every later connection. There is no rate limit
+beyond one pending request at a time, so a hostile host on the LAN can keep the prompt occupied.
+
+### Development mode without security
+
+`FLOW_DEV=1 FLOW_SECURITY=insecure` swaps the Noise session for a plaintext identity exchange
+(`security/plaintext.rs`) and accepts every pairing request without a prompt, so two headless daemons can be paired
+and watched end to end with no UI. Each side's identity key is only claimed, not proven, and nothing is encrypted. Release builds of the desktop app ignore both variables.
+
+## Link messages
+
+After the session is established, `link.rs` exchanges `ChannelMessage` values (`core/src/channel/mod.rs`). They use
+serde's default externally tagged JSON, for example `{"Leave":{"seq":12}}` or `"Heartbeat"`.
+
+| Message | Direction | Purpose |
+|---|---|---|
+| `Hello { protocol_version, role, os, screen, device_name }` | both | First frame. Another `protocol_version` is refused with `protocol_mismatch`, a same-role pair with `role_conflict`. |
+| `Enter { seq, x, y, held_modifiers }` | controller → controlled | Start receiving input; warp the cursor to `(x, y)`. |
+| `Leave { seq }` | controller → controlled | Stop; release every held key and button. |
+| `Input { seq, event }` | controller → controlled | One keyboard or mouse event. Valid only between `Enter` and `Leave`. |
+| `Arrangement { controller, controlled }` | controller → controlled | Both screens' rectangles in the controller's layout. Sent on link-up and on every change. |
+| `ScreenInfo { width, height }` | controlled → controller | The screen size changed. |
+| `ReleaseRequest` | controlled → controller | The controlled user wants their machine back. |
+| `Heartbeat` | both | Every 2 s. A link with 7 s of silence is closed. |
+| `Goodbye { reason }` | both | Orderly close (`role_conflict`, `protocol_mismatch`, `shutdown`, …). |
+| `Pairing(..)` | both | Pairing handshake. |
+| `Noise(bytes)` | both | Noise handshake frames and encrypted payloads. Only the security layer reads these. |
+
+`seq` is one counter per connection, shared by `Enter`, `Leave` and `Input`. The controlled side drops anything at or
+below the last value it accepted, which protects against replay within a session.
+
+## Tests
+
+| Test | What it proves |
+|---|---|
+| `daemon/tests/noise_channel.rs` | A relay sniffing the TCP bytes never sees a plaintext marker sent through `NoiseChannel`, and does see it over a plain `TcpChannel` (the control). |
+| `daemon/tests/pairing_over_channel.rs` | Accept and reject over real loopback sockets. |
+| `daemon/tests/link_roles.rs` | Hello, role conflicts, heartbeat silence releasing held keys. |
+| `daemon/tests/two_engines.rs` | Two complete engines discover, pair and switch over loopback. |
+| `daemon/tests/real_network_expectations.rs` | One-way broadcast, no broadcast after pairing, restarts in either order, pairing by address, Retry. |

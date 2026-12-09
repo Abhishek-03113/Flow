@@ -1,6 +1,6 @@
 # Daemon IPC Contract
 
-Contract version: **0.3.0** (see `CHANGELOG.md`). Original 0.1.0 baseline; 0.2.0 added the controller/controlled model; 0.2.1 the embedded engine, honest permissions and support commands; 0.2.2 refused links and withdrawn pairing requests; 0.2.3 a closed `link_error` vocabulary; 0.2.4 the controller's arrangement on controlled devices; 0.2.5 shortcut and remap-rule checks; 0.2.6 one-step permission setup and fixed network ports; 0.3.0 the Flow 3 connection flows.
+Contract version: **0.3.0**. What changed in each version is in [`CHANGELOG.md`](CHANGELOG.md).
 
 **Three transports, one contract** (see `README.md`): the desktop app calls the engine in-process (Tauri `flow_command(command, payload)` → result or `{code, message}` error; state arrives as `flow://event` events `{event, payload}`), `flow-daemon` serves the same over a loopback WebSocket, and the UI's mock implements both shapes in memory. The rest of this document uses the WebSocket envelope; the Tauri bridge carries the identical command names, payloads, results, errors and events.
 
@@ -66,7 +66,7 @@ Why events-out / commands-in: device state, link health and settings change beca
 | `reveal_config_dir` | — | — | Answers `{ path }` of the keymap/config folder (created if missing); the desktop app opens it in the file manager. |
 | `export_diagnostics` | — | — | Writes a JSON bundle (settings, devices without keys, link/permission state, diagnostics, recent log tail) to `<data dir>/diagnostics/` and answers `{ path }`. |
 | `cancel_reconnect` | — | Link state is `reconnecting` (`not_reconnecting`). | Stops redialling after a lost link until `retry_connection`; link becomes `disconnected`. |
-| `retry_connection` | — | `DaemonLinkState` is `disconnected` or `error` | Moves link state to `connecting`; actual recovery to `connected` follows the normal link-health path (automatic on a real daemon, e.g. discovery redialing a trusted peer) and shows up via `link_state_changed` like any other transition — this command never jumps straight to `connected` itself. |
+| `retry_connection` | — | `DaemonLinkState` is `disconnected` or `error` (`link_not_recoverable`). | Resumes redialling if `cancel_reconnect` stopped it, moves the link state to `connecting`, and dials every paired computer and announces right away. Reaching `connected` happens through the normal link path and arrives as `link_state_changed`; this command never sets `connected` itself. |
 | `respond_to_pairing_request` | `{ request_id, decision: "accept" \| "reject" }` | A request with `request_id` is currently pending. | Unblocks the daemon's pairing handshake with that decision and clears the pending request (emits `incoming_pairing_request_changed: null`). On `accept`, the peer is added and appears via `devices_changed`. Error `pairing_request_not_found` if no such request is pending (already answered / timed out / withdrawn). |
 
 `SettingsPatch` is a plain partial object — only the keys being changed are sent, e.g. `{ "share_mouse": false }`. This is why `update_settings` exists separately from `set_switch_key`: the switch key has its own recording UI/flow (§ below) and warrants its own command for validation (rejecting an empty or already-reserved binding) rather than being folded into the generic patch.
@@ -123,13 +123,13 @@ connecting --(daemon reachable)--> connected
 connected --(active link drops)--> reconnecting --(recovered)--> connected
 connected --(active link drops, not retrying)--> disconnected
 disconnected --(user retries / daemon recovers)--> connecting
-any --(input-capture permission missing)--> permissionRequired --(request_permission granted)--> connected
+any --(input-capture permission missing)--> permission_required --(request_permission granted)--> connected
 any --(non-permission failure)--> error --(user retries)--> connecting
 any --(link refused: role_conflict / protocol_mismatch)--> error --(a role changes, the link comes up)--> connected
 ```
 
-## What's deliberately out of scope for 0.1.0
+## Out of scope
 
-- **Multi-hop / >2 device topologies beyond a flat device list** — the contract already supports an arbitrary number of `Device` entries, but no daemon-side behavior (e.g. mouse-position-based switching) is assumed.
-- **Authentication/encryption handshake details** — vision.md §17 covers this for the daemon-to-daemon transport; this local contract assumes the IPC channel itself is only reachable by the local user (Unix socket permissions / named pipe ACLs), not that it carries its own crypto.
-- **Diagnostics** were out of scope for 0.1.0; since 0.2.0 the daemon measures switch latency (p50/p95), events forwarded/dropped and uptime and publishes them as `diagnostics_changed`.
+- **Medium and per-connection details.** The UI sees one `DaemonLinkState` and each device's `state` and `link_error`, not which transport or address a link uses. The daemon-to-daemon protocol is in `docs/architecture/channels.md`.
+- **Encryption on the local channel.** The WebSocket is plain loopback traffic. It is protected by binding to `127.0.0.1` and by the token, not by its own crypto. The Tauri bridge has no socket at all.
+- **Test hooks.** `debug_inject_input` and `debug_virtual_io` exist only on an engine started with `FLOW_TEST_HOOKS=1` and answer `unknown_command` otherwise. They are documented in `docs/testing/harness.md`, not here.
