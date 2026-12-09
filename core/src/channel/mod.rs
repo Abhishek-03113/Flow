@@ -153,6 +153,12 @@ pub enum ChannelError {
     ConnectionLost,
     #[error("peer unreachable")]
     Unreachable,
+    /// The OS had no route to the peer ("no route to host"): on macOS,
+    /// typically Local Network privacy blocking this app (every outgoing
+    /// local connection fails at once until the person allows it);
+    /// elsewhere, a firewall rejecting the connection or another subnet.
+    #[error("no route to the peer")]
+    NoRoute,
     #[error("serialization failed: {0}")]
     Serialization(String),
     #[error("medium not supported on this platform")]

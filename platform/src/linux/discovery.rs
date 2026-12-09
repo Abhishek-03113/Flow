@@ -18,6 +18,10 @@ use evdev::Device;
 /// filter can't silently drift away from what's actually created.
 pub(super) const VIRTUAL_DEVICE_NAME: &str = "Flow Virtual Input";
 
+/// The absolute pointer the injector moves the cursor with. Excluded from
+/// capture for the same reason as [`VIRTUAL_DEVICE_NAME`].
+pub(super) const VIRTUAL_POINTER_NAME: &str = "Flow Virtual Pointer";
+
 /// Every currently connected device evdev can open that supports at least
 /// one key or relative-axis event, excluding Flow's own virtual output
 /// device.
@@ -29,9 +33,12 @@ pub fn discover_devices() -> Vec<Device> {
         .collect()
 }
 
-/// Whether this is the virtual device Flow itself injects through.
+/// Whether this is one of the virtual devices Flow itself injects through.
 fn is_flow_virtual_device(device: &Device) -> bool {
-    device.name() == Some(VIRTUAL_DEVICE_NAME)
+    matches!(
+        device.name(),
+        Some(VIRTUAL_DEVICE_NAME | VIRTUAL_POINTER_NAME)
+    )
 }
 
 fn is_keyboard_or_mouse(device: &Device) -> bool {

@@ -339,7 +339,7 @@ ls -la /dev/uinput
 # E3 CLI harness once it lands
 ```
 
-What to look for: `LinuxInputInjector::new()` returns `Ok(_)` (a `PermissionDenied` means the account isn't in the right group), a new `/dev/input/eventN` node named "Flow Virtual Input" appears while the injector is alive, and `evtest` (or the E3 harness) shows the expected `EV_KEY`/`EV_REL` events with correct codes and values for each `inject()` call, including that a `MouseEvent::Move`/`Scroll`'s two axes land as one atomic `SYN_REPORT`-terminated batch rather than two separate reports.
+What to look for: `LinuxInputInjector::new()` returns `Ok(_)` (a `PermissionDenied` means the account isn't in the right group), two new `/dev/input/eventN` nodes appear while the injector is alive: "Flow Virtual Input" (keys, buttons, scrolling) and "Flow Virtual Pointer" (an absolute pointer, so the cursor lands exactly where the controller tracks it, with no local pointer acceleration). `evtest` (or the E3 harness) shows the expected `EV_KEY`/`EV_REL` events on the first and `EV_ABS` `ABS_X`/`ABS_Y` (range 0..32767, mapped over the screen size from `FLOW_SCREEN_SIZE` or the single connected DRM display, else 1920x1080) on the second, each batch `SYN_REPORT`-terminated. Capture pass-through on a Linux controller still replays its own motion as `EV_REL`.
 
 ### E3: Linux capture/inject loopback harness
 

@@ -338,8 +338,18 @@ async fn drive_local_pointer(service: Arc<DaemonService>, backend: Arc<dyn Platf
     service.router().set_local_warp(warp_tx);
     let mut injector = None;
     let mut poll = tokio::time::interval(Duration::from_millis(25));
+    let mut keyboard_check = tokio::time::interval(Duration::from_secs(1));
+    let mut keyboard_withheld = false;
     loop {
         tokio::select! {
+            _ = keyboard_check.tick() => {
+                let withheld = service.local_role() == Role::Controller
+                    && backend.keyboard_withheld();
+                if withheld != keyboard_withheld {
+                    keyboard_withheld = withheld;
+                    crate::logging::product::keyboard_withheld(withheld);
+                }
+            }
             Some((x, y)) = warps.recv() => {
                 if injector.is_none() {
                     injector = backend.new_injector().ok();

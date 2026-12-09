@@ -411,6 +411,21 @@ pub mod product {
         tracing::info!(target: "flow", "[PEER] {name} disconnected");
     }
 
+    /// The OS started or stopped withholding keystrokes from capture
+    /// (macOS Secure Event Input): while it does, typing stays on this
+    /// computer whichever screen is active.
+    pub fn keyboard_withheld(withheld: bool) {
+        if withheld {
+            tracing::warn!(
+                target: "flow",
+                "[KEYS] macOS Secure Keyboard Entry is on (a password field, or a terminal's \
+                 Secure Keyboard Entry): the keyboard can't be shared until it's off"
+            );
+        } else {
+            tracing::info!(target: "flow", "[KEYS] Secure Keyboard Entry is off; the keyboard can be shared again");
+        }
+    }
+
     /// A product-visible failure: `context` says what was being attempted,
     /// `err` is the underlying error rendered with `{:?}`.
     pub fn error(context: &str, err: &dyn std::fmt::Debug) {

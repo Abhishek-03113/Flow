@@ -6,7 +6,10 @@ mod discovery;
 mod inject_translate;
 mod injector;
 mod passthrough;
+mod pointer;
+mod screen;
 mod translate;
 
 pub use capture::LinuxInputCapture;
 pub use injector::LinuxInputInjector;
+pub(crate) use screen::screen_size;

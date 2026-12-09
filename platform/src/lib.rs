@@ -75,14 +75,15 @@ pub fn new_default_input_injector() -> Result<DefaultInputInjector, Box<dyn std:
 }
 
 /// The primary display's size in pixels, or `None` where this adapter
-/// can't query it (Linux evdev has no display connection).
+/// can't tell (Linux: `FLOW_SCREEN_SIZE`, else the single connected DRM
+/// display's mode).
 pub fn screen_size() -> Option<(u32, u32)> {
     #[cfg(target_os = "windows")]
     return windows::screen_size();
     #[cfg(target_os = "macos")]
     return macos::screen_size();
     #[cfg(target_os = "linux")]
-    return None;
+    return linux::screen_size();
 }
 
 /// The pointer's absolute position, or `None` where this adapter can't
@@ -94,4 +95,13 @@ pub fn cursor_position() -> Option<(i32, i32)> {
     return macos::cursor_position();
     #[cfg(target_os = "linux")]
     return None;
+}
+
+/// Whether the OS is currently withholding keystrokes from input capture
+/// (macOS Secure Event Input). Always `false` elsewhere.
+pub fn secure_input_active() -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::secure_input_active();
+    #[cfg(not(target_os = "macos"))]
+    return false;
 }

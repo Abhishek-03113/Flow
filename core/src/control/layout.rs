@@ -15,6 +15,29 @@ pub enum Edge {
     Bottom,
 }
 
+impl Edge {
+    /// The edge facing this one across a border: leaving through a
+    /// screen's right edge arrives through its neighbour's left edge.
+    pub fn opposite(self) -> Self {
+        match self {
+            Edge::Left => Edge::Right,
+            Edge::Right => Edge::Left,
+            Edge::Top => Edge::Bottom,
+            Edge::Bottom => Edge::Top,
+        }
+    }
+
+    /// How far `(x, y)` is from this edge of a `width` x `height` screen.
+    pub fn distance(self, (x, y): (i32, i32), width: i32, height: i32) -> i32 {
+        match self {
+            Edge::Left => x,
+            Edge::Right => width - 1 - x,
+            Edge::Top => y,
+            Edge::Bottom => height - 1 - y,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placement {
     pub device_id: DeviceId,
@@ -231,6 +254,23 @@ mod tests {
                 place("p", 1920, 200, 1000, 600),
             ],
         }
+    }
+
+    #[test]
+    fn every_edge_faces_its_opposite() {
+        for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+            assert_ne!(edge.opposite(), edge);
+            assert_eq!(edge.opposite().opposite(), edge);
+        }
+    }
+
+    #[test]
+    fn distance_is_measured_from_the_named_edge() {
+        let point = (10, 20);
+        assert_eq!(Edge::Left.distance(point, 100, 50), 10);
+        assert_eq!(Edge::Right.distance(point, 100, 50), 89);
+        assert_eq!(Edge::Top.distance(point, 100, 50), 20);
+        assert_eq!(Edge::Bottom.distance(point, 100, 50), 29);
     }
 
     #[test]

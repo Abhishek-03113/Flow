@@ -44,6 +44,11 @@ pub trait PlatformBackend: Send + Sync {
     fn cursor_position(&self) -> Option<(i32, i32)> {
         None
     }
+    /// Whether the OS is withholding keystrokes from capture right now
+    /// (macOS Secure Event Input), so the keyboard can't be shared.
+    fn keyboard_withheld(&self) -> bool {
+        false
+    }
     /// Starts capturing physical input. `sink` decides synchronously, per
     /// event, whether local applications still see it.
     fn start_capture(&self, sink: Arc<dyn CaptureSink>) -> Result<CaptureGuard, BackendError>;
@@ -100,12 +105,16 @@ impl PlatformBackend for NativeBackend {
     fn screen_size(&self) -> ScreenSize {
         let (width, height) = flow_platform::screen_size()
             .or_else(screen_size_from_env)
-            .unwrap_or((1920, 1080));
+            .unwrap_or(FALLBACK_SCREEN_SIZE);
         ScreenSize { width, height }
     }
 
     fn cursor_position(&self) -> Option<(i32, i32)> {
         flow_platform::cursor_position()
+    }
+
+    fn keyboard_withheld(&self) -> bool {
+        flow_platform::secure_input_active()
     }
 
     fn permissions(&self) -> Vec<PermissionItem> {
@@ -177,6 +186,10 @@ impl PlatformBackend for NativeBackend {
 }
 
 /// `FLOW_SCREEN_SIZE=WIDTHxHEIGHT`, for adapters that can't query the display.
+/// Matches the Linux injector's own fallback (`flow_platform`), so the
+/// size this machine announces is the one its absolute pointer maps onto.
+const FALLBACK_SCREEN_SIZE: (u32, u32) = (1920, 1080);
+
 fn screen_size_from_env() -> Option<(u32, u32)> {
     let raw = std::env::var("FLOW_SCREEN_SIZE").ok()?;
     let (w, h) = raw.split_once('x')?;

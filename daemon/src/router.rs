@@ -105,6 +105,13 @@ const MAX_LATENCY_SAMPLES: usize = 256;
 /// that don't show the warp yet are treated as stale.
 const WARP_SETTLE: Duration = Duration::from_millis(250);
 
+/// After an edge switch, the edge the pointer arrived through stays
+/// disarmed until the pointer has moved this many pixels away from it.
+/// Without it a hand's jitter at the border flips control back and forth
+/// (the entry point is only one pixel inside the edge), and control can
+/// end up on the screen the user is not looking at.
+const EDGE_REARM_DISTANCE: i32 = 24;
+
 const DEFAULT_SCREEN: ScreenSize = ScreenSize {
     width: 1920,
     height: 1080,
@@ -143,6 +150,9 @@ struct State {
     /// are stale: the pointer still sits on the edge it left through, and
     /// acting on it would bounce straight back out.
     pending_warp: Option<((i32, i32), Instant)>,
+    /// The edge of the active screen the pointer came in through, while
+    /// it is still too close to that edge to cross back out of it.
+    arrival_edge: Option<Edge>,
     events_forwarded: u64,
     events_dropped: u64,
     switch_latencies_ms: VecDeque<f64>,
@@ -188,6 +198,7 @@ impl InputRouter {
                 edge_rest: None,
                 local_warp: None,
                 pending_warp: None,
+                arrival_edge: None,
                 events_forwarded: 0,
                 events_dropped: 0,
                 switch_latencies_ms: VecDeque::new(),
@@ -347,6 +358,7 @@ impl InputRouter {
     ) {
         st.edge_rest = None;
         st.pending_warp = None;
+        st.arrival_edge = None;
         let old = std::mem::replace(&mut st.active, target.clone());
 
         // Leave the old screen: the remote releases everything it holds,
@@ -501,6 +513,7 @@ impl InputRouter {
         let (w, h) = (size.width as i32, size.height as i32);
         let (vx, vy) = (st.cursor.0 + dx, st.cursor.1 + dy);
         st.cursor = (vx.clamp(0, w - 1), vy.clamp(0, h - 1));
+        rearm_arrival_edge(st, st.cursor, w, h);
         if !st.edge_switching {
             return false;
         }
@@ -516,6 +529,10 @@ impl InputRouter {
             st.edge_rest = None;
             return false;
         };
+        if st.arrival_edge == Some(edge) {
+            st.edge_rest = None;
+            return false;
+        }
         let Some(crossing) = st.layout.neighbour(id, edge, along) else {
             st.edge_rest = None;
             return false;
@@ -531,7 +548,11 @@ impl InputRouter {
         if !edge_dwelled(st, edge) {
             return false;
         }
-        let _ = self.switch_locked(st, target, Instant::now(), Some((crossing.x, crossing.y)));
+        let entered =
+            self.switch_locked(st, target, Instant::now(), Some((crossing.x, crossing.y)));
+        if entered.is_ok() {
+            st.arrival_edge = Some(edge.opposite());
+        }
         true
     }
 
@@ -552,6 +573,7 @@ impl InputRouter {
             st.pending_warp = None;
         }
         let (w, h) = (st.local_screen.width as i32, st.local_screen.height as i32);
+        rearm_arrival_edge(&mut st, (x, y), w, h);
         let (edge, along) = if x <= 0 {
             (Edge::Left, y)
         } else if x >= w - 1 {
@@ -564,6 +586,10 @@ impl InputRouter {
             st.edge_rest = None;
             return;
         };
+        if st.arrival_edge == Some(edge) {
+            st.edge_rest = None;
+            return;
+        }
         let local = DeviceId(LOCAL_DEVICE_ID.to_string());
         let crossing = st
             .layout
@@ -577,12 +603,15 @@ impl InputRouter {
             return;
         }
         let target = ActiveScreen::Remote(crossing.to);
-        let _ = self.switch_locked(
+        let entered = self.switch_locked(
             &mut st,
             target,
             Instant::now(),
             Some((crossing.x, crossing.y)),
         );
+        if entered.is_ok() {
+            st.arrival_edge = Some(edge.opposite());
+        }
     }
 
     fn forward(&self, st: &mut State, id: &DeviceId, event: InputEvent) {
@@ -618,6 +647,17 @@ impl InputRouter {
         } else {
             st.events_dropped += 1;
         }
+    }
+}
+
+/// Re-arms the edge the pointer arrived through once `point` is far enough
+/// from it.
+fn rearm_arrival_edge(st: &mut State, point: (i32, i32), width: i32, height: i32) {
+    if st
+        .arrival_edge
+        .is_some_and(|edge| edge.distance(point, width, height) >= EDGE_REARM_DISTANCE)
+    {
+        st.arrival_edge = None;
     }
 }
 
@@ -1194,10 +1234,13 @@ mod tests {
         r.set_local_warp(warp_tx);
         let mut p = connect(&r, "p");
         r.local_cursor(1919, 300);
+        r.on_event(&motion(EDGE_REARM_DISTANCE, 0)); // well inside p
         drain(&mut p);
 
-        // Entered one pixel inside the left edge; two steps left cross back.
-        assert_eq!(r.on_event(&motion(-3, 0)), Disposition::Swallow);
+        assert_eq!(
+            r.on_event(&motion(-(EDGE_REARM_DISTANCE + 5), 0)),
+            Disposition::Swallow
+        );
 
         assert_eq!(r.active(), ActiveScreen::Local);
         assert!(!r.suppressing());
@@ -1220,15 +1263,84 @@ mod tests {
         r.set_local_warp(warp_tx);
         let _p = connect(&r, "p");
         r.local_cursor(1919, 300);
-        r.on_event(&motion(-3, 0));
+        r.on_event(&motion(EDGE_REARM_DISTANCE, 0));
+        r.on_event(&motion(-(EDGE_REARM_DISTANCE + 5), 0));
         assert_eq!(r.active(), ActiveScreen::Local);
 
         // The OS still reports where the pointer was parked when it left.
         r.local_cursor(1919, 300);
         assert_eq!(r.active(), ActiveScreen::Local, "stale sample ignored");
 
-        // Once the warp shows, the edge works again.
+        // Once the pointer has moved away from the edge, it works again.
         r.local_cursor(1918, 300);
+        r.local_cursor(1919 - EDGE_REARM_DISTANCE, 300);
+        r.local_cursor(1919, 300);
+        assert_eq!(r.active(), ActiveScreen::Remote(id("p")));
+    }
+
+    #[test]
+    fn jitter_at_the_border_right_after_entering_does_not_cross_back() {
+        let r = edge_router();
+        let mut p = connect(&r, "p");
+        r.local_cursor(1919, 300); // enters p at x=1
+        drain(&mut p);
+
+        // The hand wobbles back a few pixels: p's left edge was just used
+        // to arrive, so it is not an exit yet.
+        r.on_event(&motion(-3, 0));
+        r.on_event(&motion(2, 0));
+        r.on_event(&motion(-4, 0));
+
+        assert_eq!(r.active(), ActiveScreen::Remote(id("p")));
+        assert!(r.suppressing(), "the keyboard stays with p");
+        assert!(!drain(&mut p).contains(&LinkOut::Leave));
+    }
+
+    #[test]
+    fn the_arrival_edge_rearms_once_the_pointer_moves_away_from_it() {
+        let r = edge_router();
+        let mut p = connect(&r, "p");
+        r.local_cursor(1919, 300);
+        r.on_event(&motion(EDGE_REARM_DISTANCE - 2, 0)); // x = 23: still close
+        r.on_event(&motion(-30, 0));
+        assert_eq!(r.active(), ActiveScreen::Remote(id("p")));
+
+        r.on_event(&motion(EDGE_REARM_DISTANCE, 0)); // x = 24: far enough
+        r.on_event(&motion(-30, 0));
+        assert_eq!(r.active(), ActiveScreen::Local);
+        assert!(drain(&mut p).contains(&LinkOut::Leave));
+    }
+
+    #[test]
+    fn coming_home_through_an_edge_does_not_bounce_straight_back_out() {
+        let r = edge_router();
+        let (warp_tx, _warps) = mpsc::unbounded_channel();
+        r.set_local_warp(warp_tx);
+        let _p = connect(&r, "p");
+        r.local_cursor(1919, 300);
+        r.on_event(&motion(EDGE_REARM_DISTANCE, 0));
+        r.on_event(&motion(-(EDGE_REARM_DISTANCE + 5), 0));
+        assert_eq!(r.active(), ActiveScreen::Local);
+
+        // The warp home landed, then the hand nudged right again.
+        r.local_cursor(1918, 300);
+        std::thread::sleep(WARP_SETTLE + Duration::from_millis(20));
+        r.local_cursor(1919, 300);
+
+        assert_eq!(r.active(), ActiveScreen::Local);
+    }
+
+    #[test]
+    fn a_key_switch_leaves_every_edge_armed() {
+        let r = edge_router();
+        let _p = connect(&r, "p");
+        r.local_cursor(1919, 300);
+        r.on_event(&motion(EDGE_REARM_DISTANCE, 0));
+        r.on_event(&motion(-(EDGE_REARM_DISTANCE + 5), 0));
+        assert_eq!(r.active(), ActiveScreen::Local);
+
+        r.switch_to(ActiveScreen::Remote(id("p"))).unwrap();
+        r.switch_to(ActiveScreen::Local).unwrap();
         r.local_cursor(1919, 300);
         assert_eq!(r.active(), ActiveScreen::Remote(id("p")));
     }
