@@ -1,7 +1,7 @@
 # Testing and CI follow-ups
 
 Problems in the test suites and CI that are configuration or tooling, not product bugs. Parked while the
-priority is a working v1; pick them up as a separate sprint (like `feature-sprint.md`). Each item says what
+priority is a working v1; pick them up as a separate sprint (like [`feature-sprint.md`](feature-sprint.md)). Each item says what
 was seen and where.
 
 ## Speed and signal
