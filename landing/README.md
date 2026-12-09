@@ -5,8 +5,15 @@ favicon, and product stills and clips captured from the real UI.
 
 - **Design**: Apple Human Interface Guidelines — system type, semantic light/dark colours,
   translucent bars, and motion that turns off under *Reduce Motion*.
-- **Get Flow** links to the latest GitHub release when one exists (looked up at page load) and to
-  the repository otherwise.
+- **Get Flow** is looked up at page load. When the latest GitHub release has an installer for the
+  visitor's OS (`.dmg`, `.msi`/`.exe`, `.AppImage`/`.deb`), the hero and final buttons become
+  "Download for …" and link to it; otherwise they link to the release page, or to the repository
+  when no release exists.
+- **Speed Insights**: `index.html` loads Vercel Speed Insights from `/_vercel/speed-insights/script.js`.
+  It only reports on Vercel deployments with Speed Insights enabled for the project; elsewhere the
+  script 404s harmlessly.
+- **SEO**: canonical URL, Open Graph and Twitter card tags, and `SoftwareApplication` JSON-LD all point at
+  `https://abhiflow.vercel.app/` — update them if the domain changes.
 - **Footer**: the pinned credit strip used on Picky's landing page.
 
 ## Preview

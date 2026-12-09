@@ -14,8 +14,43 @@
     el.textContent = String(new Date().getFullYear());
   });
 
-  /* ── Get Flow: latest release if one exists, otherwise the repository ── */
+  /* ── Get Flow: the installer for this computer from the latest release, else the release page,
+        else the repository (no release published yet, offline, or rate limited). ── */
+  const OS_NAMES = { mac: 'macOS', windows: 'Windows', linux: 'Linux' };
+  const os = (() => {
+    const p = `${navigator.userAgentData?.platform || ''} ${navigator.platform || ''} ${navigator.userAgent}`;
+    if (/android|iphone|ipad|ipod/i.test(p)) return null; // Flow is a desktop app.
+    if (/mac/i.test(p)) return 'mac';
+    if (/win/i.test(p)) return 'windows';
+    if (/linux|x11|cros/i.test(p)) return 'linux';
+    return null;
+  })();
+  if (os) document.querySelector(`.platforms [data-os="${os}"]`)?.classList.add('is-current');
+
+  // Installer preference per OS, matching the release workflow's bundles (dmg, msi / NSIS exe, AppImage / deb).
+  const INSTALLERS = {
+    mac: [/\.dmg$/i],
+    windows: [/\.msi$/i, /setup.*\.exe$/i, /\.exe$/i],
+    linux: [/\.appimage$/i, /\.deb$/i],
+  };
+  function pickAsset(assets) {
+    if (!os || !Array.isArray(assets)) return null;
+    const usable = assets.filter((a) => !/\.(sig|sha256|asc|json)$/i.test(a.name));
+    for (const re of INSTALLERS[os]) {
+      const matches = usable.filter((a) => re.test(a.name));
+      if (!matches.length) continue;
+      // Prefer a universal build, then one that fits this CPU family when the name says so.
+      return (
+        matches.find((a) => /universal/i.test(a.name)) ||
+        matches.find((a) => (os === 'mac' ? /aarch64|arm64/i : /x64|x86_64|amd64/i).test(a.name)) ||
+        matches[0]
+      );
+    }
+    return null;
+  }
+
   const getLinks = document.querySelectorAll('[data-get]');
+  const labelled = document.querySelectorAll('[data-get-label]');
   const note = document.querySelector('[data-release-note]');
   getLinks.forEach((a) => (a.href = REPO_URL));
   fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
@@ -27,8 +62,21 @@
         if (note) note.textContent = 'Opens the Flow project on GitHub.';
         return;
       }
+      const version = release.name || release.tag_name;
+      const asset = pickAsset(release.assets);
       getLinks.forEach((a) => (a.href = release.html_url));
-      if (note) note.textContent = `Latest version: ${release.name || release.tag_name}`;
+      if (asset) {
+        labelled.forEach((a) => {
+          a.href = asset.browser_download_url;
+          a.textContent = `Download for ${OS_NAMES[os]}`;
+        });
+      }
+      if (!note) return;
+      note.textContent = `Version ${version.replace(/^v/i, '')} · `;
+      const other = document.createElement('a');
+      other.href = release.html_url;
+      other.textContent = asset ? 'Other platforms' : 'Release notes';
+      note.append(other);
     })
     .catch(() => {
       /* Offline or rate limited: the repository link stays. */
