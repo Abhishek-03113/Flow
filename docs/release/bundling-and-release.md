@@ -20,7 +20,7 @@ One number for the whole product: `Cargo.toml` `workspace.package.version`, `app
 
 ## CI release
 
-`.github/workflows/release.yml` runs on `v*` tags: a matrix (macOS universal, Windows, Linux) installs the Tauri Linux dependencies where needed, builds the UI and calls `tauri-apps/tauri-action` with `projectPath: app`, which reads the config above and attaches the installers to a **draft** GitHub release. Signing is optional and driven by repository secrets: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` (macOS), `bundle.windows.signCommand` (Windows), `TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]` (updater, when enabled). Unsigned builds work.
+`.github/workflows/release.yml` runs on `v*` tags: a matrix (macOS universal, Windows, Linux) installs the Tauri Linux dependencies where needed, builds the UI and calls `tauri-apps/tauri-action` with `projectPath: app`, which reads the config above and attaches the installers to a **draft** GitHub release. Signing is optional and driven by repository secrets: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` (macOS), `bundle.windows.signCommand` (Windows), `TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]` (set). With `bundle.createUpdaterArtifacts` on, every installer ships with a minisign `.sig` made by that key; the public key is `app/src-tauri/signing-key.pub` and the private key lives outside the repo (`~/.tauri/flow.key` on the maintainer's machine). Without an Apple Developer ID, macOS builds are ad-hoc signed (`signingIdentity: "-"`), so Gatekeeper still warns on first open.
 
 ## Not verified yet
 
