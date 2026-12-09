@@ -21,7 +21,7 @@ jobs:
           - name: macos-universal   # .dmg
             os: macos-latest
             args: --target universal-apple-darwin
-            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            rust_targets: aarch64-apple-darwin x86_64-apple-darwin
           - name: windows           # .msi / NSIS .exe
             os: windows-latest
             args: ''
