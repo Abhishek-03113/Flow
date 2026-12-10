@@ -15,15 +15,58 @@
       property="og:description"
       content="Move between every computer on your desk with the keyboard and mouse you already own."
     />
-    <meta property="og:image" content="assets/shots/home-light.webp" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Flow" />
+    <meta property="og:url" content="https://abhiflow.vercel.app/" />
+    <meta property="og:image" content="https://abhiflow.vercel.app/assets/shots/home-light.webp" />
+    <meta property="og:image:width" content="2200" />
+    <meta property="og:image:height" content="1440" />
+    <meta property="og:image:alt" content="Flow's Home screen: the keyboard and mouse are on MacBook Pro" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Flow — One keyboard. One mouse. Every computer." />
+    <meta
+      name="twitter:description"
+      content="Move between every computer on your desk with the keyboard and mouse you already own."
+    />
+    <meta name="twitter:image" content="https://abhiflow.vercel.app/assets/shots/home-light.webp" />
+    <link rel="canonical" href="https://abhiflow.vercel.app/" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="apple-touch-icon" href="favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://api.github.com" crossorigin />
+    <!-- Inter loads without blocking the first paint; the system font stack covers the gap. -->
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+      />
+    </noscript>
     <link rel="stylesheet" href="styles.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Flow",
+        "description": "Share one keyboard and mouse between every computer on your desk — macOS, Windows and Linux, over your local network.",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "macOS, Windows, Linux",
+        "url": "https://abhiflow.vercel.app/",
+        "downloadUrl": "https://github.com/Abhishek-03113/Flow/releases",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
+    <!-- Vercel Speed Insights (Core Web Vitals from real visitors). The script is served by Vercel. -->
+    <script>
+      window.si = window.si || function () { (window.siq = window.siq || []).push(arguments); };
+    </script>
+    <script defer src="/_vercel/speed-insights/script.js"></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -39,6 +82,7 @@
           <a href="#overview">Overview</a>
           <a href="#features">Features</a>
           <a href="#technology">Technology</a>
+          <a href="#faq">FAQ</a>
         </nav>
         <a class="pill pill-small" href="https://github.com/Abhishek-03113/Flow" data-get>Get Flow</a>
       </div>
@@ -48,7 +92,7 @@
       <!-- ───────────────────────────── Hero ───────────────────────────── -->
       <section class="hero" id="top">
         <div class="hero-copy">
-          <p class="eyebrow reveal">Flow</p>
+          <p class="badge reveal"><span class="badge-dot" aria-hidden="true"></span>Free · No account · No cloud</p>
           <h1 class="hero-title reveal">
             One keyboard.<br />
             One mouse.<br />
@@ -59,12 +103,12 @@
             Press a key, or simply glide past the edge of the screen.
           </p>
           <div class="hero-cta reveal">
-            <a class="pill" href="https://github.com/Abhishek-03113/Flow" data-get>Get Flow</a>
+            <a class="pill" href="https://github.com/Abhishek-03113/Flow" data-get data-get-label>Get Flow</a>
             <a class="link-arrow" href="#overview">See how it works</a>
           </div>
           <p class="platforms reveal" aria-label="Available for macOS, Windows and Linux">
-            <span>macOS</span><span aria-hidden="true">·</span><span>Windows</span
-            ><span aria-hidden="true">·</span><span>Linux</span>
+            <span data-os="mac">macOS</span><span aria-hidden="true">·</span><span data-os="windows">Windows</span
+            ><span aria-hidden="true">·</span><span data-os="linux">Linux</span>
           </p>
         </div>
 
@@ -511,13 +555,69 @@
         </div>
       </section>
 
+      <!-- ─────────────────────── Questions ─────────────────────── -->
+      <section class="faq" id="faq" aria-labelledby="faq-title">
+        <div class="section-head">
+          <p class="eyebrow reveal">Questions</p>
+          <h2 id="faq-title" class="section-title reveal">Good to know.</h2>
+        </div>
+        <div class="faq-list reveal">
+          <details>
+            <summary>Do I need any extra hardware?</summary>
+            <p>
+              No. Flow runs on each computer and uses the network they already share. There’s no switch box, dongle or
+              receiver to buy — just the keyboard and mouse you already have.
+            </p>
+          </details>
+          <details>
+            <summary>Does it need the internet or an account?</summary>
+            <p>
+              Neither. Your computers find each other on the local network and talk directly. If they can’t see each
+              other’s announcements, you can pair them by typing an address instead.
+            </p>
+          </details>
+          <details>
+            <summary>Is what I type kept private?</summary>
+            <p>
+              Computers pair once, with an explicit Accept on the receiving side. After that each one proves its
+              identity with its own key, and every connection is end-to-end encrypted. Diagnostic reports describe what
+              Flow is doing — never what you type.
+            </p>
+          </details>
+          <details>
+            <summary>What permissions does it ask for?</summary>
+            <p>
+              Only what each system needs to read and send input. On macOS that’s Accessibility, plus Input Monitoring
+              on the computer that shares its keyboard. On Windows it’s one prompt to open Flow’s two network ports, and
+              on Linux one administrator prompt sets up input access and the firewall. The first-run setup walks you
+              through it.
+            </p>
+          </details>
+          <details>
+            <summary>Can I mix Mac, Windows and Linux?</summary>
+            <p>
+              Yes — any combination. Key remapping keeps shortcuts feeling right on each one, so <kbd>⌘</kbd> can
+              become <kbd>Ctrl</kbd> when you land on Windows or Linux.
+            </p>
+          </details>
+          <details>
+            <summary>Are there any limitations?</summary>
+            <p>
+              Flow is still before version 1.0. When a Linux computer is the one sharing its keyboard, you switch with
+              a shortcut or from the app rather than by gliding past a screen edge, and the very first key of a switch
+              can still reach local apps there.
+            </p>
+          </details>
+        </div>
+      </section>
+
       <!-- ─────────────────────── Final call to action ─────────────────────── -->
       <section class="final" aria-labelledby="final-title">
         <img class="final-logo reveal" src="favicon.svg" alt="" width="112" height="112" />
         <h2 id="final-title" class="final-title reveal">Clear your desk.<br /><span class="gradient-text">Keep your flow.</span></h2>
         <p class="lead reveal center">Available for macOS, Windows and Linux.</p>
         <div class="hero-cta reveal center">
-          <a class="pill pill-large" href="https://github.com/Abhishek-03113/Flow" data-get>Get Flow</a>
+          <a class="pill pill-large" href="https://github.com/Abhishek-03113/Flow" data-get data-get-label>Get Flow</a>
         </div>
         <p class="release-note reveal" data-release-note>&nbsp;</p>
       </section>

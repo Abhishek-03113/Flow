@@ -94,6 +94,7 @@
 
 html {
   scroll-behavior: smooth;
+  scroll-padding-top: 52px; /* the sticky nav bar */
   -webkit-text-size-adjust: 100%;
 }
 
@@ -328,21 +329,21 @@ kbd {
 .hero {
   max-width: 1200px;
   margin: 0 auto;
-  padding: clamp(56px, 10vw, 112px) var(--gutter) 40px;
+  padding: clamp(36px, 5vw, 64px) var(--gutter) 32px;
   text-align: center;
 }
 .hero-title {
   margin: 0;
-  font-size: clamp(48px, 10vw, 104px);
+  font-size: clamp(46px, 8.6vw, 96px);
   line-height: 1.02;
   font-weight: 800;
   letter-spacing: -0.04em;
 }
 .hero-sub {
   max-width: 32em;
-  margin: 26px auto 0;
+  margin: 24px auto 0;
   color: var(--label-2);
-  font-size: clamp(19px, 2.3vw, 24px);
+  font-size: clamp(18px, 2.1vw, 22px);
   line-height: 1.4;
   font-weight: 500;
   letter-spacing: 0.004em;
@@ -353,22 +354,49 @@ kbd {
   align-items: center;
   justify-content: center;
   gap: 18px 30px;
-  margin-top: 34px;
+  margin-top: 30px;
+}
+
+/* Small capsule above the hero title. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 22px;
+  padding: 6px 14px 6px 12px;
+  border: 1px solid var(--separator);
+  border-radius: 980px;
+  background: var(--card);
+  color: var(--label-2);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.004em;
+}
+.badge-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--grad-a), var(--grad-b));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--grad-a) 18%, transparent);
 }
 .platforms {
   display: flex;
   justify-content: center;
   gap: 10px;
-  margin: 26px 0 0;
+  margin: 22px 0 0;
   color: var(--label-3);
   font-size: 14px;
   font-weight: 500;
+}
+.platforms .is-current {
+  color: var(--label);
+  font-weight: 600;
 }
 
 /* Desk illustration */
 .desk {
   max-width: 1080px;
-  margin: clamp(40px, 7vw, 80px) auto 0;
+  margin: clamp(28px, 4vw, 48px) auto 0;
 }
 .desk-svg .bezel,
 .desk-svg .stand {
@@ -1094,6 +1122,64 @@ kbd {
   .tech-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ───────────────────────────── FAQ ───────────────────────────── */
+
+.faq {
+  padding: clamp(110px, 16vw, 200px) 0 0;
+}
+.faq-list {
+  max-width: 760px;
+  margin: 48px auto 0;
+  padding: 0 var(--gutter);
+}
+.faq details {
+  border-bottom: 1px solid var(--separator);
+}
+.faq details:first-child {
+  border-top: 1px solid var(--separator);
+}
+.faq summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 22px 2px;
+  color: var(--label);
+  font-size: clamp(17px, 1.8vw, 20px);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  list-style: none;
+}
+.faq summary::-webkit-details-marker {
+  display: none;
+}
+.faq summary::after {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-right: 4px;
+  border-right: 2px solid var(--label-3);
+  border-bottom: 2px solid var(--label-3);
+  transform: translateY(-3px) rotate(45deg);
+  transition: transform 0.25s var(--ease);
+}
+.faq details[open] summary::after {
+  transform: translateY(2px) rotate(225deg);
+}
+.faq summary:hover {
+  color: var(--blue);
+}
+.faq details p {
+  margin: -6px 0 0;
+  padding: 0 2px 24px;
+  max-width: 40em;
+  color: var(--label-2);
+  font-size: 17px;
+  line-height: 1.55;
 }
 
 /* ───────────────────────────── Final CTA ───────────────────────────── */
